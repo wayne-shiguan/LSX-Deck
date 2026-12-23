@@ -128,15 +128,19 @@ class Live:
         self.before=await asyncio.to_thread(state,self.ip)
         if self.debug:emit("before",status=self.before)
         src,vol,play=self.before
+        if src=="standby":emit("waking")
+        if self.stop:return
         if (only_idle and src not in ("wifi","standby")) or play not in ("stopped","paused","idle"):
             raise RuntimeError('speaker-busy')
         self.conn=await http_connect(self.ip,7000)
+        if self.stop:return
         self.rtsp=Session(self.conn,self.latency,self.debug)
         d=await self.rtsp.info()
         if d.get("manufacturer")!="KEF" or d.get("model")!="LSX II" or d.get("name")!=NAME:
             raise RuntimeError("wrong-device")
         if self.debug:emit('format',stream=d.get('supportedAudioFormatsExtended',{}).get('audioStream',[]))
         if 18 not in d.get("supportedAudioFormatsExtended",{}).get("audioStream",[18]):raise RuntimeError("lossless-unavailable")
+        if self.stop:return
         self.ctx=StreamContext()
         self.ctx.reset()
         self.ctx.latency=self.latency
@@ -150,7 +154,9 @@ class Live:
             self.sockets.append(tr)
         cp=self.sockets[1].get_extra_info("sockname")[1]
         try:
+            if self.stop:return
             await self.proto._setup_base(self.clock.port)
+            if self.stop:return
             tp=getattr(self.rtsp,"timing_port",0)
             if 1024<=tp<=65535:
                 self.sockets[0].sendto(struct.pack("!BBHIQQQ",128,210,7,0,0,0,ntp_now()),(self.ip,tp))

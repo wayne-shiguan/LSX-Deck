@@ -41,16 +41,48 @@ class Pull:
             emit("traffic",audio=self.music,packets=self.count,retries=self.live.ctrl.retried,
                  late=self.live.blips,slow=self.slow,clock=self.live.clock.count)
         return bytes(out)
+async def connect_checked(first,host,ms,stop,register):
+    # A fresh lookup on every attempt. Once SETUP may have taken ownership,
+    # do not issue an ambiguous second takeover or disturb another source.
+    start=time.monotonic()
+    a=first
+    for attempt in (1,2,3):
+        if stop.is_set():return a
+        if attempt>1:
+            a=Live(host,max(ms,520))
+            register(a)
+            emit("retry",attempt=attempt)
+        try:
+            await asyncio.wait_for(a.start(),min(13.,max(1.,26.-(time.monotonic()-start))))
+            return a
+        except Exception as exc:
+            if stop.is_set():return a
+            if (str(exc) in ('speaker-busy','wrong-device','lossless-unavailable')
+                or a.owned or a.proto is not None or isinstance(exc,(PermissionError,ValueError))):
+                raise
+            if attempt==3 or time.monotonic()-start>23:raise RuntimeError('offline') from None
+            with contextlib.suppress(Exception):await a.close(restore=False)
+            try:
+                await asyncio.wait_for(stop.wait(),.75*attempt)
+                return a
+            except asyncio.TimeoutError:pass
+    return a
 async def route(host,ms):
     a=Live(host,max(ms,520))
     loop=asyncio.get_running_loop()
-    def end():a.stop=True
+    stop=asyncio.Event()
+    def register(live):
+        nonlocal a
+        a=live
+    def end():
+        stop.set()
+        a.stop=True
     for sig in (signal.SIGINT,signal.SIGTERM):loop.add_signal_handler(sig,end)
     handle=None
     try:
         emit("connecting")
-        await asyncio.wait_for(a.start(),14)
-        if a.stop:return
+        await connect_checked(a,host,ms,stop,register)
+        if a.stop or stop.is_set():return
         # Begin with a silent lead so a cold speaker can lock its playback clock.
         # Narrow the queue gradually while the source is still playing locally.
         a.release=lambda t:max(0,min(1,(t-1.8)/1.2))*(a.ms-ms)/1000
@@ -62,6 +94,7 @@ async def route(host,ms):
                 if a.stop:break
                 try:
                     src,vol,play=await asyncio.to_thread(state,a.ip)
+                    emit("play-state",playing=(src=='wifi' and play=='playing'))
                     if src!='wifi' or play!='playing':bad+=1
                     else:bad=0
                     if src not in ('wifi','standby') or bad>=2:
@@ -74,7 +107,7 @@ async def route(host,ms):
     except Exception as ex:
         if not a.stop:
             key=str(ex)
-            if key not in ('speaker-busy','wrong-device','lossless-unavailable','connection-lost','scheduler-late','host-unresponsive'):key=type(ex).__name__
+            if key not in ('offline','speaker-busy','wrong-device','lossless-unavailable','connection-lost','scheduler-late','host-unresponsive'):key=type(ex).__name__
             emit("failure",reason=key)
     finally:
         if handle:handle.cancel()

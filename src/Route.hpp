@@ -1,12 +1,12 @@
 #pragma once
-#include "Capture.hpp"
+#include "Bus.hpp"
 #include <sys/stat.h>
 #include <signal.h>
 #include <fcntl.h>
 #include <mutex>
 #include <unistd.h>
 
-using Feed=std::shared_ptr<Audio::Capture>;
+
 static NSString *const cloudID=@"com.netease.163music";
 static NSString *const checkID=@"io.github.lsxdeck.LSXMarker";
 static NSString *const resolveID=@"com.blackmagic-design.DaVinciResolve";
@@ -24,7 +24,7 @@ static NSString *reasonTitle(NSString *code){
     if([code isEqual:@"speaker-busy"])return @"音箱正在使用中，请先停播或切回 Wi-Fi";
     if([code isEqual:@"wrong-device"])return @"找不到原来那对 LSX II";
     if([code isEqual:@"lossless-unavailable"])return @"KEF 未提供所需的无损格式";
-    if([code isEqual:@"PermissionError"]||[code isEqual:@"gaierror"])return @"检查「本地网络」权限和音箱连接";
+    if([code isEqual:@"PermissionError"]||[code isEqual:@"gaierror"]||[code isEqual:@"URLError"]||[code isEqual:@"offline"])return @"检查「本地网络」权限和音箱连接";
     if([code isEqual:@"host-unresponsive"]||[code isEqual:@"scheduler-late"])return @"音频处理超时，已回到原输出";
     if([code isEqual:@"connection-lost"])return @"无线连接中断，已回到原输出";
     return [NSString stringWithFormat:@"无法连接 KEF，请检查网络 · %@",code?:@"离线"];
@@ -32,6 +32,12 @@ static NSString *reasonTitle(NSString *code){
 @interface LSXLink:NSObject {
 @public
     Feed feed;
+    Bank bank;
+    Mixer mixer;
+    Bridge bridge;
+    NSArray<NSString*> *wanted,*excluded,*openedExclusions;
+    NSDictionary<NSString*,NSNumber*> *levels;
+    BOOL playing;
     NSTask *child;
     NSString *source,*exclude,*status,*error;
     NSInteger ms;
@@ -46,6 +52,7 @@ static NSString *reasonTitle(NSString *code){
 }
 -(instancetype)initWithSource:(NSString*)sel skip:(NSString*)other delay:(NSInteger)delay gain:(float)gain;
 -(BOOL)launch;
+-(BOOL)configure:(NSArray<NSString*>*)inputs skip:(NSArray<NSString*>*)omit levels:(NSDictionary*)gains force:(BOOL)force;
 -(void)stop;
 -(void)endSource;
 -(void)applyVolume:(float)value;
@@ -56,35 +63,56 @@ static NSString *reasonTitle(NSString *code){
 @implementation LSXLink
 -(instancetype)initWithSource:(NSString*)sel skip:(NSString*)other delay:(NSInteger)delay gain:(float)gain {
     if((self=[super init])){
-        source=sel;exclude=other;ms=delay;volume=gain;status=@"正在连接音箱…";
+        source=sel;exclude=other;ms=delay;volume=gain;mixer.master=gain;
+        wanted=@[sel];excluded=other?@[other]:@[];levels=@{};
+        status=@"正在连接音箱…";
         interrupt=false;pulls=0;signalled=0;peak=0;
     }
     return self;
 }
 -(void)applyVolume:(float)value{
     volume=std::clamp(value,0.f,1.f);
-    Feed a=std::atomic_load(&feed);
-    if(a)a->q.gain=volume;
+    mixer.master=volume;
 }
 -(void)endSource{
+    Bank gone=std::atomic_exchange(&bank,Bank{});
     Feed a=std::atomic_exchange(&feed,Feed{});
     if(a){
         lastFeed=@{@"hz":@(a->rate),@"callbacks":@(a->calls.load()),@"input":@(a->frames.load()),
           @"signal":@(a->signalFrames.load()),@"holes":@(a->q.holes.load()),@"backlog":@(a->q.backlog.load()),
           @"errors":@(a->bad.load()),@"trims":@(a->q.trims.load()),@"over":@(a->q.overruns.load()),@"bindings":@(a->linked.count)};
-        a->stop();
     }
+    if(gone)for(auto &f:gone->tracks)f->stop();
     ready=NO;
 }
 -(BOOL)replace:(NSString*)newSource excluding:(NSString*)other{
-    if(closing||ended)return NO;
-    [self endSource];
-    source=newSource;exclude=other;
-    auto a=std::make_shared<Audio::Capture>();
-    NSString *problem=a->open(source,nil,exclude);
-    if(problem){error=problem;[self stop];return NO;}
-    a->q.gain=volume;
-    std::atomic_store(&feed,a);
+    return [self configure:@[newSource] skip:other?@[other]:@[] levels:levels force:YES];
+}
+-(BOOL)configure:(NSArray<NSString*>*)inputs skip:(NSArray<NSString*>*)omit levels:(NSDictionary*)gains force:(BOOL)force{
+    if(closing||ended||!inputs.count)return NO;
+    wanted=[inputs copy];excluded=[omit copy];levels=[gains copy];source=wanted.firstObject;exclude=excluded.firstObject;
+    if(!ready&&!force)return YES;
+    Bank prior=std::atomic_load(&bank);
+    if(force||(prior&&prior->tracks.size()&&prior->tracks.front()->global!=[source isEqual:@"*"])
+       ||([source isEqual:@"*"]&&![excluded isEqual:openedExclusions])){
+        [self endSource];prior={};
+    }
+    auto newer=std::make_shared<MixInputs>();
+    for(NSString *key in wanted){
+        Feed a=prior?prior->find(key):Feed{};
+        if(!a){
+            a=std::make_shared<Audio::Capture>();
+            NSString *problem=a->open(key,nil,exclude,false,excluded);
+            if(problem){error=problem;[self stop];return NO;}
+        }
+        NSNumber *g=levels[key];
+        a->q.gain=g?std::clamp(g.floatValue,0.f,1.f):1.f;
+        newer->tracks.push_back(a);
+    }
+    openedExclusions=excluded;
+    std::atomic_store(&bank,newer);
+    std::atomic_store(&feed,newer->tracks.front());
+    if(prior)for(auto &f:prior->tracks)if(!newer->find(f->bundle))f->stop();
     ready=YES;
     status=@"已连接";
     if(changed)changed();
@@ -96,9 +124,12 @@ static NSString *reasonTitle(NSString *code){
     if([kind isEqual:@"end"]){stats=e;return;}
     if([kind isEqual:@"after"]){lastEvent=e;return;}
     if(closing)return;
-    if([kind isEqual:@"connected"])status=@"正在同步，声音暂留原处…";
-    else if([kind isEqual:@"ready"]){[self replace:source excluding:exclude];return;}
+    if([kind isEqual:@"waking"])status=@"正在唤醒音箱…";
+    else if([kind isEqual:@"retry"])status=[NSString stringWithFormat:@"正在重连 · 第 %@ 次",e[@"attempt"]];
+    else if([kind isEqual:@"connected"]){playing=YES;status=@"正在同步…";}
+    else if([kind isEqual:@"ready"]){[self configure:wanted skip:excluded levels:levels force:YES];return;}
     else if([kind isEqual:@"traffic"]){stats=e;return;}
+    else if([kind isEqual:@"play-state"]){playing=[e[@"playing"] boolValue];return;}
     else if([kind isEqual:@"lost"]||[kind isEqual:@"failure"]){error=reasonTitle(e[@"reason"]?:@"connection-lost");[self stop];return;}
     if(changed)changed();
 }
@@ -131,10 +162,11 @@ static NSString *reasonTitle(NSString *code){
             while(stream&&fgets(line,sizeof(line),stream)){
                 if(line[0]=='?'){
                     if(self->interrupt.load()||outp<0){break;}
-                    Feed cap=std::atomic_load(&self->feed);
-                    if(cap){
-                        cap->q.packet(buffer);
-                        int level=cap->q.meter.load();
+                    Bank positions=std::atomic_load(&self->bank);
+                    StereoReadout lr;
+                    if(positions){
+                        lr=self->mixer.packet(positions,buffer);
+                        int level=(int)std::lround(std::max(lr.l,lr.r)*10000);
                         if(level>0)self->signalled++;
                         int before=self->peak.load();
                         if(level>before)self->peak=level;
@@ -147,7 +179,7 @@ static NSString *reasonTitle(NSString *code){
                         sent+=n;
                     }
                     if(sent!=sizeof(buffer))break;
-                    self->pulls++;
+                    self->bridge.push(lr);self->pulls++;
                     continue;
                 }
                 @autoreleasepool {
@@ -176,7 +208,7 @@ static NSString *reasonTitle(NSString *code){
             });
         }
     });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,26*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,38*NSEC_PER_SEC),dispatch_get_main_queue(),^{
         if(!self->ready&&!self->closing&&!self->ended){self->error=@"连接超时，请检查本地网络权限";[self stop];}
     });
     return YES;

@@ -1,22 +1,30 @@
 #include "Verify.hpp"
+#include "Remote.hpp"
+#include "Face.hpp"
 
-@interface TopView:NSView
-@end
-@implementation TopView
--(BOOL)isFlipped{return YES;}
-@end
-static NSColor *accent(){return [NSColor colorWithSRGBRed:.035 green:.47 blue:.395 alpha:1];}
 static NSImage *symbol(NSString *name){return [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];}
-static NSTextField *label(NSView *v,NSString *text,CGFloat x,CGFloat y,CGFloat w,CGFloat h,CGFloat size,NSFontWeight weight,NSColor *color){
+static NSString *const wireless=@"air";
+static NSString *shorten(NSString *s){return s.length<36?s:[[s substringToIndex:33] stringByAppendingString:@"…"];}
+static NSString *pct(NSInteger n){return n<0?@"—":[NSString stringWithFormat:@"%ld%%",(long)n];}
+static NSTextField *caption(NSView *v,NSString *text,NSRect b,CGFloat size,BOOL mono=NO){
     auto *l=[NSTextField labelWithString:text];
-    l.frame=NSMakeRect(x,y,w,h);l.font=[NSFont systemFontOfSize:size weight:weight];l.textColor=color;
-    l.lineBreakMode=NSLineBreakByTruncatingTail;l.maximumNumberOfLines=1;l.selectable=NO;
-    [v addSubview:l];return l;
+    l.frame=b;l.textColor=ink(kText);l.alignment=NSTextAlignmentCenter;
+    l.font=mono?[NSFont monospacedDigitSystemFontOfSize:size weight:NSFontWeightSemibold]:[NSFont systemFontOfSize:size weight:NSFontWeightMedium];
+    l.maximumNumberOfLines=1;l.lineBreakMode=NSLineBreakByTruncatingTail;l.selectable=NO;
+    l.drawsBackground=NO;[v addSubview:l];return l;
 }
-static void divider(NSView *v,CGFloat y){
-    NSBox *line=[[NSBox alloc] initWithFrame:NSMakeRect(24,y,382,1)];line.boxType=NSBoxSeparator;[v addSubview:line];
+static NSImage *appBadge(NSString *bid){
+#ifdef MIXER_PROOF
+    return symbol([bid isEqual:resolveID]?@"film":@"music.note");
+#endif
+    NSWorkspace *ws=NSWorkspace.sharedWorkspace;
+    NSURL *url=[ws URLForApplicationWithBundleIdentifier:bid];
+    return url?[ws iconForFile:url.path]:nil;
 }
-static NSString *shorten(NSString *s){return s.length<32?s:[[s substringToIndex:30] stringByAppendingString:@"…"];}
+static NSString *outputName(NSString *v){
+
+    return v?:@"未连接";
+}
 static NSArray *apps(){
     NSMutableDictionary *out=[NSMutableDictionary new];
     out[cloudID]=@"网易云音乐";out[resolveID]=@"DaVinci Resolve";
@@ -30,81 +38,650 @@ static NSArray *apps(){
     }
     return [out keysSortedByValueUsingSelector:@selector(localizedStandardCompare:)];
 }
-@interface Deck:NSObject<NSApplicationDelegate,NSMenuDelegate,NSWindowDelegate>{
-    NSStatusItem *item;NSMenu *menu;NSWindow *win;
-    NSTextField *headline,*subtitle,*value,*detail,*speakerName,*levelText,*localText,*about;
-    NSButton *playAll,*playMusic,*halt,*advanced;NSSlider *fader;NSProgressIndicator *meter;
-    NSPopUpButton *choice,*latency;
-    LSXLink *link;
+
+@interface Strip:NSObject {
+@public
+    NSString *bid,*dest,*name,*to;
+    NSImage *icon;
+    NSInteger trim;
+    BOOL active;
     Feed local;
-    NSString *secondApp,*secondUID,*notice,*fallback;
-    NSInteger delay;
-    float volume;
-    BOOL quitting,hasAppeared;
-    NSTimer *tick;
-    uint64_t lastCalls,localLast;
-    int silent,localSilent,cycle;
-    NSString *previousHardware;
-    id sleepObserver;
-    Verifier *check;
 }
+-(instancetype)initWithKey:(NSString*)key;
+-(BOOL)air;
+-(void)releaseLocal;
+@end
+@implementation Strip
+-(instancetype)initWithKey:(NSString*)key{
+    if((self=[super init])){
+        bid=key;dest=wireless;trim=100;icon=appBadge(key);name=niceTitle(key);
+    }
+    return self;
+}
+-(BOOL)air{return [dest isEqual:wireless];}
+-(void)releaseLocal{if(local){local->stop();local.reset();}}
+@end
+struct PanelStrip {
+    DeviceButton *choose=nil,*patch=nil,*rocker=nil,*spare=nil;
+    LevelControl *knob=nil;
+    ChannelLamp *vu=nil;
+    NSTextField *percent=nil;
+};
+struct PanelMain {
+    Display *lcd=nil;
+    LevelControl *fader=nil;
+    DeviceButton *minus=nil,*plus=nil;
+};
+
+#ifdef MIXER_PROOF
+@interface TestWheelEvent:NSObject { @public double delta; BOOL momentum; }
+@end
+@implementation TestWheelEvent
+-(CGFloat)scrollingDeltaY{return delta;}
+-(CGFloat)scrollingDeltaX{return 0;}
+-(double)timestamp{return 101.;}
+-(BOOL)hasPreciseScrollingDeltas{return NO;}
+-(BOOL)isDirectionInvertedFromDevice{return NO;}
+-(NSEventPhase)momentumPhase{return momentum?NSEventPhaseChanged:NSEventPhaseNone;}
+-(NSEventPhase)phase{return NSEventPhaseNone;}
+@end
+#endif
+@interface Deck:NSObject<NSApplicationDelegate,NSMenuDelegate,NSWindowDelegate>{
+    NSStatusItem *item;NSMenu *menu;
+    NSWindow *win;Chassis *body;DeckScreen *screen;BridgeView *bars;
+    PanelStrip ch[3];PanelMain out[2];
+    DeviceButton *power,*all,*earlier,*later,*latency,*monitorButton;
+    NSTextField *paging,*hint;
+    NSMutableArray<Strip*> *strips;
+    NSInteger page,delay;
+    float volume;
+    NSString *notice,*oldOutput,*fallback;
+    BOOL full,quitting,menuOpen,returnAll;
+    NSSet *resumeIDs;
+    NSDictionary *available;
+    LSXLink *link;
+    SpeakerRemote *remote;
+    NSView *menuPane;
+    MenuReadout *menuValue;
+    NSButton *menuLess,*menuMore;
+    NSTimer *tick;
+    Verifier *check;
+    double nextCheck;
+}
+-(void)drawState;
+-(void)sync:(BOOL)force;
+-(void)updateSpeaker;
 @end
 @implementation Deck
--(NSButton *)button:(NSString*)title at:(NSRect)rect action:(SEL)sel view:(NSView*)v{
-    auto *b=[NSButton buttonWithTitle:title target:self action:sel];
-    b.bezelStyle=NSBezelStyleRounded;b.frame=rect;b.controlSize=NSControlSizeLarge;
-    b.font=[NSFont systemFontOfSize:14 weight:NSFontWeightMedium];
-    [v addSubview:b];return b;
-}
 -(NSMenuItem*)add:(NSMenu*)m title:(NSString*)s icon:(NSString*)icon action:(SEL)action value:(id)obj{
     NSMenuItem *i=[[NSMenuItem alloc] initWithTitle:s action:action keyEquivalent:@""];
     if(icon)i.image=symbol(icon);
     i.target=self;i.representedObject=obj;i.enabled=action!=nil;
     [m addItem:i];return i;
 }
+-(DeviceButton*)button:(SwitchKind)style rect:(NSRect)b label:(NSString*)name action:(SEL)action tag:(NSInteger)tag{
+    DeviceButton *v=[[DeviceButton alloc]initWithFrame:b];
+    v.bordered=NO;v.buttonType=NSButtonTypeMomentaryPushIn;v->kind=style;
+    v.target=self;v.action=action;v.tag=tag;
+    v.accessibilityLabel=name;[v show:name active:NO];[body addSubview:v];return v;
+}
+-(LevelControl*)level:(NSRect)b label:(NSString*)s tag:(NSInteger)i action:(SEL)sel rotary:(BOOL)knob hardware:(BOOL)hw{
+    LevelControl *v=[[LevelControl alloc] initWithFrame:b];
+    v.target=self;v.action=sel;v.tag=i;v.accessibilityLabel=s;
+    v->rotary=knob;v->hardware=hw;v.minValue=0;v.maxValue=100;v.continuous=YES;
+    v.toolTip=hw?@"音箱本机音量 · 滚轮每格 1%，上下拖动可连续调节":@"上下拖动或滚轮调节 · 按住 ⇧ 拖动可微调";
+    [body addSubview:v];return v;
+}
 -(void)buildWindow{
-    win=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,430,455) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable backing:NSBackingStoreBuffered defer:NO];
+    win=[[NSWindow alloc] initWithContentRect:R(0,0,W,H) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable backing:NSBackingStoreBuffered defer:NO];
     win.title=@"LSX Deck";win.releasedWhenClosed=NO;win.delegate=self;
-    auto *v=[[TopView alloc] initWithFrame:NSMakeRect(0,0,430,455)];win.contentView=v;
-    auto *icon=[NSImageView imageViewWithImage:[symbol(@"hifispeaker.2.fill") imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:34 weight:NSFontWeightRegular]]];
-    icon.frame=NSMakeRect(21,19,49,48);icon.contentTintColor=accent();icon.imageScaling=NSImageScaleProportionallyUpOrDown;[v addSubview:icon];
-    speakerName=label(v,@"LSX II",81,16,270,25,20,NSFontWeightSemibold,NSColor.labelColor);
-    headline=label(v,@"",82,43,326,22,13,NSFontWeightRegular,NSColor.secondaryLabelColor);
-    divider(v,79);
-    subtitle=label(v,@"要让音箱播放什么？",24,95,379,24,14,NSFontWeightSemibold,NSColor.labelColor);
-    playMusic=[self button:@" 仅网易云音乐" at:NSMakeRect(19,124,195,43) action:@selector(music:) view:v];
-    playMusic.image=symbol(@"music.note");playMusic.imagePosition=NSImageLeft;
-    playAll=[self button:@" 全部声音" at:NSMakeRect(214,124,196,43) action:@selector(all:) view:v];
-    playAll.image=symbol(@"macbook");playAll.imagePosition=NSImageLeft;
-    choice=[[NSPopUpButton alloc] initWithFrame:NSMakeRect(21,173,253,30) pullsDown:YES];
-    choice.menu.delegate=self;choice.controlSize=NSControlSizeRegular;
-    [choice addItemWithTitle:@"单独转送其他应用…"];[v addSubview:choice];
-    advanced=[self button:@"耳机分流…" at:NSMakeRect(277,169,133,38) action:@selector(other:) view:v];
-    localText=label(v,@"",25,208,380,21,12,NSFontWeightRegular,NSColor.secondaryLabelColor);
-    divider(v,238);
-    label(v,@"发送音量",24,255,80,20,13,NSFontWeightMedium,NSColor.labelColor);
-    fader=[NSSlider sliderWithValue:volume*100 minValue:0 maxValue:100 target:self action:@selector(gain:)];fader.frame=NSMakeRect(105,254,244,23);fader.continuous=YES;fader.trackFillColor=accent();
-    fader.accessibilityLabel=@"发送音量";[v addSubview:fader];
-    value=label(v,@"",350,255,55,22,13,NSFontWeightMedium,NSColor.labelColor);value.alignment=NSTextAlignmentRight;
-    label(v,@"无线缓冲",24,294,78,23,13,NSFontWeightMedium,NSColor.labelColor);
-    latency=[[NSPopUpButton alloc] initWithFrame:NSMakeRect(103,288,304,30) pullsDown:NO];latency.target=self;latency.action=@selector(setting:);
-    for(NSString *title in @[@"较短  ·  275 毫秒（试用）",@"日常  ·  305 毫秒",@"稳定  ·  520 毫秒"])[latency addItemWithTitle:title];
-    [latency selectItemAtIndex:delay==275?0:delay==520?2:1];[v addSubview:latency];
-    detail=label(v,@"",25,323,381,20,12,NSFontWeightRegular,NSColor.secondaryLabelColor);
-    meter=[[NSProgressIndicator alloc] initWithFrame:NSMakeRect(24,346,382,6)];
-    meter.indeterminate=NO;meter.minValue=0;meter.maxValue=1;meter.style=NSProgressIndicatorStyleBar;meter.controlSize=NSControlSizeSmall;[v addSubview:meter];
-    halt=[self button:@"停止分流，恢复原输出" at:NSMakeRect(19,364,392,43) action:@selector(stopAll:) view:v];
-    about=label(v,@"",24,416,383,21,12,NSFontWeightRegular,NSColor.secondaryLabelColor);about.alignment=NSTextAlignmentCenter;
-    [win center];[win setFrameAutosaveName:@"LSXDeckHome"];
+    body=[[Chassis alloc] initWithFrame:R(0,0,W,H)];body.wantsLayer=YES;
+    body.appearance=[NSAppearance appearanceNamed:NSAppearanceNameAqua];win.contentView=body;
+    screen=[[DeckScreen alloc]initWithFrame:R(89,12,256,38)];[body addSubview:screen];
+    power=[self button:SwitchKind::power rect:R(396,13,54,35) label:@"总开关" action:@selector(master:) tag:0];
+    bars=[[BridgeView alloc] initWithFrame:R(15,59,436,63)];
+    bars.toolTip=@"左边是实际发送的左右声道峰值。右边按缓冲与设备延时估算同一信号的播出时间，不使用麦克风。";
+    [body addSubview:bars];
+    for(int i=0;i<3;i++){
+        auto &p=ch[i];int x=14+84*i;
+        p.choose=[self button:SwitchKind::menu rect:R(x+3,153,78,33) label:@"选择应用" action:@selector(sourceMenu:) tag:i];
+        p.knob=[self level:R(x+3,190,64,65) label:@"通道音量" tag:i action:@selector(trim:) rotary:YES hardware:NO];
+        p.vu=[[ChannelLamp alloc]initWithFrame:R(x+68,195,9,57)];[body addSubview:p.vu];
+        p.percent=caption(body,@"100%",R(x+6,256,72,20),13,YES);
+        p.patch=[self button:SwitchKind::patch rect:R(x+4,281,76,33) label:@"去向" action:@selector(destMenu:) tag:i];
+        p.rocker=[self button:SwitchKind::rocker rect:R(x+8,324,68,37) label:@"通道开关" action:@selector(toggle:) tag:i];
+        p.spare=[self button:SwitchKind::spare rect:R(x+5,155,74,206) label:@"加通道" action:@selector(addChannel:) tag:i];
+    }
+    for(int i=0;i<2;i++){
+        int x=269+92*i;auto &f=out[i];NSString *title=i?@"音箱音量":@"发送音量";
+        f.lcd=[[Display alloc] initWithFrame:R(x+5,153,81,38)];f.lcd->amber=i;[body addSubview:f.lcd];
+        f.fader=[self level:R(x+7,194,78,143) label:title tag:i action:@selector(slide:) rotary:NO hardware:i];
+        f.minus=[self button:SwitchKind::key rect:R(x+5,340,40,31) label:@"−" action:@selector(bump:) tag:i?-2:-1];
+        f.plus=[self button:SwitchKind::key rect:R(x+46,340,40,31) label:@"＋" action:@selector(bump:) tag:i?2:1];
+        f.minus.accessibilityLabel=[title stringByAppendingString:@"减 1%"];
+        f.plus.accessibilityLabel=[title stringByAppendingString:@"加 1%"];
+    }
+    earlier=[self button:SwitchKind::key rect:R(15,386,29,33) label:@"‹" action:@selector(turn:) tag:-1];
+    earlier.accessibilityLabel=@"上一页";paging=caption(body,@"1/1",R(44,394,37,18),11,YES);
+    later=[self button:SwitchKind::key rect:R(81,386,29,33) label:@"›" action:@selector(turn:) tag:1];
+    later.accessibilityLabel=@"下一页";
+    [self button:SwitchKind::key rect:R(116,386,88,33) label:@"＋ 通道" action:@selector(addChannel:) tag:3];
+    all=[self button:SwitchKind::key rect:R(210,386,115,33) label:@"全部声音" action:@selector(all:) tag:0];
+    all.toolTip=@"把全部声音送往 LSX，已指定到耳机等设备的通道仍单独播放。";
+    monitorButton=[self button:SwitchKind::monitor rect:R(331,386,120,33) label:@"同步监看 ↗" action:@selector(monitor:) tag:0];
+    monitorButton.toolTip=@"打开 LSX Monitor，延后预览画面来对齐无线声音";
+    latency=[self button:SwitchKind::menu rect:R(15,433,124,30) label:@"缓冲" action:@selector(bufferMenu:) tag:0];
+    hint=caption(body,@"",R(145,440,303,18),11);hint.alignment=NSTextAlignmentRight;
+    hint.textColor=ink(0x384242);
+    [win center];
+#ifndef MIXER_PROOF
+    [win setFrameAutosaveName:@"LSXDeckMixer2"];
+#endif
+}
+
+-(Strip*)strip:(NSInteger)slot {
+    NSInteger n=page*3+slot;return n>=0&&n<strips.count?strips[n]:nil;
+}
+-(Strip*)find:(NSString*)bid{
+    for(Strip *s in strips)if([s->bid isEqual:bid])return s;
+    return nil;
+}
+-(Strip*)ensure:(NSString*)bid{
+    Strip *s=[self find:bid];if(!s){s=[[Strip alloc]initWithKey:bid];[strips addObject:s];}
+    page=[strips indexOfObject:s]/3;return s;
+}
+-(void)loadSettings{
+    auto *prefs=NSUserDefaults.standardUserDefaults;
+    NSInteger d=[prefs integerForKey:@"lead-v1"];delay=(d==520||d==275)?d:305;
+    volume=[prefs objectForKey:@"volume"]?std::clamp([prefs floatForKey:@"volume"],0.f,1.f):.68f;
+    strips=[NSMutableArray new];
+    NSArray *saved=[prefs arrayForKey:@"layout-v2"];
+    for(NSDictionary *entry in saved){
+        if(![entry isKindOfClass:NSDictionary.class])continue;
+        NSString *key=entry[@"app"];
+        if(![key isKindOfClass:NSString.class]||!key.length||[key isEqual:@"*"]||[key hasPrefix:@"io.github.lsxdeck.LSX"]||[self find:key])continue;
+        Strip *s=[self ensure:key];s->trim=std::clamp<NSInteger>([entry[@"trim"] integerValue],0,100);
+        if([entry[@"to"] isKindOfClass:NSString.class])s->dest=entry[@"to"];
+        if([entry[@"device"] isKindOfClass:NSString.class])s->to=entry[@"device"];
+        if([s->name isEqual:key]&&[entry[@"title"] isKindOfClass:NSString.class])s->name=entry[@"title"];
+    }
+    if(!saved){[self ensure:cloudID];[self ensure:resolveID];}
+    page=0;
+}
+-(void)save{
+#ifndef MIXER_PROOF
+    NSMutableArray *settings=[NSMutableArray new];
+    for(Strip *s in strips)
+        [settings addObject:@{@"app":s->bid,@"title":s->name,@"trim":@(s->trim),@"to":s->dest,@"device":s->to?:@""}];
+    [NSUserDefaults.standardUserDefaults setObject:settings forKey:@"layout-v2"];
+#endif
+}
+-(void)syncValue:(LevelControl*)knob n:(NSInteger)n {
+    if(!knob->dragging&&knob.integerValue!=n){knob.integerValue=n;knob.needsDisplay=YES;}
+}
+-(void)updateSpeaker{
+    if(!remote||!body)return;
+    NSInteger n=[remote displayLevel];BOOL can=[remote enabled];
+    auto &f=out[1];[f.lcd show:(int)n dimmed:!can];
+    f.fader.enabled=can;[self syncValue:f.fader n:std::max<NSInteger>(0,n)];
+    f.minus.enabled=menuLess.enabled=can&&n>0;
+    f.plus.enabled=menuMore.enabled=can&&n<remote->maximum;
+    if(!can||(remote->lastIssue>0&&NSDate.timeIntervalSinceReferenceDate-remote->lastIssue<.12))f.fader->dragging=NO;
+    menuValue.stringValue=[NSString stringWithFormat:@"音箱  %@%@",pct(n),remote->muted&&remote->good?@" · 静音":@""];
+    menuValue.toolTip=remote->message?:([remote->input isEqual:@"standby"]?@"音箱待机，打开通道可唤醒":@"在这里滚动，或用旁边的按钮调节 KEF 本机音量");
+}
+-(BOOL)on{
+    if(full)return YES;
+    for(Strip *s in strips)if(s->active)return YES;
+    return NO;
+}
+-(NSString*)summaryLine{
+    if(link&&link->closing)return link->error?:@"正在断开…";
+    if(link&&!link->ready)return link->status;
+    if(link){
+        NSString *label=full?@"全部声音":link->wanted.count>1?[NSString stringWithFormat:@"%lu 路混音",(unsigned long)link->wanted.count]:compactName(niceTitle(link->source));
+        return [label stringByAppendingString:@"  →  LSX II"];
+    }
+    for(Strip *s in strips)if(s->active)return [NSString stringWithFormat:@"%@  →  %@",compactName(s->name),compactName(s->to)];
+    if([remote->input isEqual:@"standby"]&&remote->good)return @"LSX II  ·  待机";
+    if(!remote->good)return remote->lastIssue?@"LSX II  ·  离线":@"LSX II  ·  读取中";
+    return @"LSX II  ·  就绪";
+}
+-(void)indicators{
+    BOOL running=link&&link->ready;
+    NSString *under=@"拨开通道即可发送",*help=@"滚轮调音量  ·  按住 ⇧ 拖动可微调";
+    NSInteger locals=0;
+    for(Strip *s in strips)if(s->active&&![s air])locals++;
+    if(running){
+        under=link->playing?@"AirPlay 2  ·  ALAC  44.1 kHz":@"AirPlay 2  ·  等待音箱确认";
+        if(locals)under=[under stringByAppendingFormat:@"  +  %ld 路本机",(long)locals];
+        bool any=false;uint64_t skips=0;
+        Bank bank=std::atomic_load(&link->bank);
+        if(bank)for(auto &cap:bank->tracks){any|=cap->signalFrames>0;skips+=cap->q.holes+cap->q.trims+cap->q.overruns;}
+        if(!any)help=@"等待音频 · 请在选定的应用里播放";
+        else if(skips>2)help=@"转送有中断，可停止后改用稳定档";
+        else if(!full)help=[NSString stringWithFormat:@"其余声音  →  %@",fallback?:@"Mac"];
+        else help=@"总开关关闭后恢复原输出";
+    }else if(link)under=@"AirPlay 2  ·  保留 Mac 默认输出";
+    else if(locals)under=[NSString stringWithFormat:@"%ld 路本机分流",(long)locals];
+    else if(remote->good&&[remote->input isEqual:@"standby"])under=@"打开 LSX 通道即可唤醒";
+    else if(remote->good)under=[NSString stringWithFormat:@"输入  %@  ·  拨开通道开始分流",[remote->input isEqual:@"wifi"]?@"Wi-Fi":[remote->input uppercaseString]];
+    if(remote->muted&&remote->good)help=@"音箱已静音";
+    if(remote->message.length)help=remote->message;
+    if(link&&link->error.length)help=link->error;
+    if(notice.length)help=notice;
+    NSString *line=[self summaryLine];
+    [screen line:line info:under tint:notice.length||remote->message.length||(!running&&link)?kGold:kIce];
+    if(![hint.stringValue isEqual:help]){hint.stringValue=help;hint.toolTip=help;}
+    if(item){
+        NSString *title=running||locals?@" LSX ●":link?@" LSX …":@" LSX";
+        if(![item.button.title isEqual:title]){
+            item.button.image=symbol(running||locals?@"hifispeaker.2.fill":@"hifispeaker.2");item.button.title=title;
+        }
+        item.button.toolTip=notice?:line;
+    }
+}
+-(void)drawState{
+    if(!body)return;
+    BOOL enabled=[self on];
+    NSInteger pages=std::max<NSInteger>(1,(strips.count+2)/3);
+    page=std::clamp<NSInteger>(page,0,pages-1);
+    if(body->page!=page){body->page=(int)page;body.needsDisplay=YES;}
+    paging.stringValue=[NSString stringWithFormat:@"%ld/%ld",(long)page+1,(long)pages];
+    earlier.enabled=page>0;later.enabled=page+1<pages;
+    for(int i=0;i<3;i++){
+        auto &p=ch[i];Strip *s=[self strip:i];
+        p.choose.hidden=p.patch.hidden=p.knob.hidden=p.vu.hidden=p.percent.hidden=p.rocker.hidden=!s;
+        p.spare.hidden=s!=nil;
+        if(!s)continue;
+        p.choose->badge=s->icon;p.choose.needsDisplay=YES;
+        [p.choose show:compactName(s->name) active:NO];p.choose.accessibilityLabel=s->name;
+        p.choose.toolTip=[s->name stringByAppendingString:@" · 点按更换或移除通道"];
+        [self syncValue:p.knob n:s->trim];p.percent.stringValue=pct(s->trim);
+        p.knob.accessibilityLabel=[s->name stringByAppendingString:@" 通道音量"];
+        NSString *route=[s air]?@"LSX II":available[s->dest]?compactName(available[s->dest]):@"未连接";
+        [p.patch show:route active:s->active];
+        p.patch.toolTip=[s air]?@"AirPlay 2 → LSX II · 点按更换去向":outputName(available[s->dest]?:s->to);
+        p.patch.accessibilityLabel=[NSString stringWithFormat:@"%@ 去向 %@",s->name,route];
+        NSString *state=[NSString stringWithFormat:@"%@  %@",s->name,s->active?@"已开":@"已关"];
+        [p.rocker show:state active:s->active];p.rocker.accessibilityLabel=state;p.rocker.toolTip=[NSString stringWithFormat:@"%@ → %@ · 点按%@",s->name,route,s->active?@"关闭":@"开启"];
+    }
+    [power show:enabled?@"总开关 已开":@"总开关 已关" active:enabled];power.accessibilityLabel=power->legend;
+    power.toolTip=enabled?@"停止所有分流，恢复原输出":@"重新开启上次关闭的通道";
+    [all show:@"全部声音" active:full];
+    [latency show:[NSString stringWithFormat:@"缓冲  %ld ms",(long)delay] active:NO];
+    latency.enabled=!link;latency.toolTip=link?@"停止无线转送后可更换缓冲":@"调整无线发送缓冲";
+    NSInteger n=lround(volume*100);[out[0].lcd show:(int)n dimmed:NO];[self syncValue:out[0].fader n:n];
+    out[0].minus.enabled=n>0;out[0].plus.enabled=n<100;
+    [self updateSpeaker];[self indicators];
+}
+
+-(void)sendVolume:(NSInteger)n {
+    n=std::clamp<NSInteger>(n,0,100);volume=n*.01f;
+#ifndef MIXER_PROOF
+    [NSUserDefaults.standardUserDefaults setFloat:volume forKey:@"volume"];
+#endif
+    if(link)[link applyVolume:volume];
+    [self syncValue:out[0].fader n:n];[out[0].lcd show:(int)n dimmed:NO];
+    out[0].minus.enabled=n>0;out[0].plus.enabled=n<100;
+}
+-(void)slide:(LevelControl*)sender{
+    if(sender->hardware)[remote setTarget:sender.integerValue];
+    else [self sendVolume:sender.integerValue];
+}
+-(void)bump:(NSButton*)sender{
+    NSInteger change=sender.tag>0?1:-1;
+    if(labs(sender.tag)==2){if([remote enabled])[remote setTarget:[remote displayLevel]+change];}
+    else [self sendVolume:lround(volume*100)+change];
+}
+-(void)trim:(LevelControl*)sender{
+    Strip *s=[self strip:sender.tag];if(!s)return;
+    s->trim=sender.integerValue;ch[sender.tag].percent.stringValue=pct(s->trim);
+    float g=s->trim*.01f;
+    if(s->local)s->local->localGain=g;
+    if(link&&[s air]&&s->active){
+        NSMutableDictionary *levels=[link->levels mutableCopy];levels[s->bid]=@(g);link->levels=levels;
+        Bank bank=std::atomic_load(&link->bank);if(bank){Feed f=bank->find(s->bid);if(f)f->q.gain=g;}
+    }
+    [self save];
+}
+-(void)disableAir{
+    full=NO;for(Strip *s in strips)if([s air])s->active=NO;
+}
+-(void)disconnected{
+    NSString *reason=link?link->error:nil;link=nil;
+    if(quitting){[NSApp replyToApplicationShouldTerminate:YES];return;}
+    if(reason.length){notice=reason;[self disableAir];}
+    // A user may already have moved a switch back to ON during teardown.
+    [self sync:NO];
+    if(reason.length&&!win.visible)[self show:nil];
+}
+-(void)sync:(BOOL)force{
+    if(quitting)return;
+    auto inputs=[NSMutableArray new],skip=[NSMutableArray new];
+    auto levels=[NSMutableDictionary new];
+    if(full)[inputs addObject:@"*"];
+    auto device=Audio::defaultOutput();
+    if(Audio::type(device)==kAudioDeviceTransportTypeAirPlay&&[self on]){
+        notice=@"请先将 Mac 默认输出切回内置扬声器或耳机";
+        [self disableAir];[inputs removeAllObjects];for(Strip *s in strips)s->active=NO;
+    }
+    for(Strip *s in strips){
+        if(s->local&&(!s->active||[s air]||![s->local->localUID isEqual:s->dest]))[s releaseLocal];
+        if(!s->active)continue;
+        if([s air]){
+            if(!full){[inputs addObject:s->bid];levels[s->bid]=@(s->trim*.01f);}
+            continue;
+        }
+        if(!s->local){
+            // A local route must not overlap its previous AirPlay track.
+            if(link&&link->ready&&[link->wanted containsObject:s->bid]){
+                Bank previous=std::atomic_load(&link->bank);
+                Feed f=previous?previous->find(s->bid):Feed{};if(f)f->stop();
+            }
+            auto f=std::make_shared<Audio::Capture>();f->localGain=s->trim*.01f;
+            NSString *problem=f->open(s->bid,s->dest);
+            if(problem){s->active=NO;notice=problem;continue;}
+            s->local=f;
+        }
+        [skip addObject:s->bid];
+    }
+    if(!inputs.count){
+        if(link)[link stop];
+    }else if(link){
+        if(!link->closing&&(force||![link->wanted isEqual:inputs]||![link->excluded isEqual:skip]||![link->levels isEqual:levels])){
+            [link configure:inputs skip:skip levels:levels force:force&&link->ready];
+        }
+    }else{
+        oldOutput=Audio::uid(device);
+        link=[[LSXLink alloc] initWithSource:inputs.firstObject skip:skip.firstObject delay:delay gain:volume];
+        __weak Deck *weak=self;
+        link->changed=^{Deck *d=weak;if(d){[d drawState];if(d->link&&d->link->ready)[d->remote refresh];}};
+        link->completed=^{Deck *d=weak;if(d)[d disconnected];};
+        [link configure:inputs skip:skip levels:levels force:NO];
+        if(![link launch]){[self disconnected];return;}
+    }
+    [self save];[self drawState];
+}
+-(void)stopAll:(id)sender{
+    if([self on]){
+        NSMutableSet *list=[NSMutableSet new];returnAll=full;
+        for(Strip *s in strips)if(s->active)[list addObject:s->bid];resumeIDs=list;
+    }
+    notice=nil;full=NO;
+    for(Strip *s in strips){s->active=NO;[s releaseLocal];}
+    if(link)[link stop];[self drawState];
+}
+-(void)master:(id)sender{
+    if([self on]){[self stopAll:nil];return;}
+    notice=nil;full=returnAll;
+    for(Strip *s in strips)s->active=[resumeIDs containsObject:s->bid]&&(!full||![s air]);
+    if(![self on]){
+        Strip *first=[self find:cloudID]?:strips.firstObject?:[self ensure:cloudID];
+        first->active=YES;page=[strips indexOfObject:first]/3;
+    }
+    [self sync:NO];
+}
+-(void)toggle:(NSButton*)sender{
+    Strip *s=[self strip:sender.tag];if(!s)return;
+    notice=nil;s->active=!s->active;
+    if([s air])full=NO;
+    [self sync:NO];
+}
+-(void)all:(id)sender{
+    notice=nil;
+    if(full)full=NO;else{[self disableAir];full=YES;}
+    [self sync:NO];
+}
+-(void)solo:(NSMenuItem*)sender{
+    notice=nil;[self disableAir];
+    Strip *s=[self ensure:sender.representedObject];s->dest=wireless;s->active=YES;
+    [self sync:NO];if(notice.length)[self show:nil];
+}
+-(void)direct:(NSMenuItem*)sender{
+    notice=nil;
+    NSArray *pair=sender.representedObject;
+    Strip *s=[self ensure:pair.firstObject];s->dest=pair.lastObject;s->to=available[s->dest];s->active=YES;
+    [self sync:NO];if(notice.length)[self show:nil];
+}
+-(void)turn:(NSButton*)sender{page+=sender.tag;[self drawState];}
+-(void)pick:(NSMenuItem*)sender{
+    NSArray *p=sender.representedObject;NSString *key=p.firstObject;
+    Strip *old=p.count>1?[self find:p[1]]:nil;
+    if([self find:key]){[self ensure:key];[self drawState];return;}
+    if(old){
+        NSUInteger at=[strips indexOfObject:old];
+        Strip *replacement=[[Strip alloc] initWithKey:key];replacement->dest=old->dest;replacement->to=old->to;replacement->trim=old->trim;
+        [old releaseLocal];strips[at]=replacement;page=at/3;
+    }else [self ensure:key];
+    notice=nil;[self sync:NO];
+}
+-(void)drop:(NSMenuItem*)sender{
+    Strip *s=[self find:sender.representedObject];if(!s)return;
+    [s releaseLocal];[strips removeObject:s];notice=nil;[self sync:NO];
+}
+-(void)chooseOutput:(NSMenuItem*)sender{
+    NSArray *p=sender.representedObject;Strip *s=[self find:p.firstObject];if(!s)return;
+    notice=nil;s->dest=p.lastObject;s->to=available[s->dest];
+    if(s->active&&[s air])full=NO;
+    [self sync:NO];
+}
+-(void)pop:(NSMenu*)m from:(NSButton*)b{
+    [m popUpMenuPositioningItem:nil atLocation:NSMakePoint(0,NSHeight(b.bounds)+1) inView:b];
+}
+-(void)choices:(NSButton*)sender replacing:(Strip*)old{
+    NSMenu *m=[NSMenu new];m.autoenablesItems=NO;
+    if(old){
+        [self add:m title:[@"移除 " stringByAppendingString:old->name] icon:@"minus.circle" action:@selector(drop:) value:old->bid];
+        [m addItem:NSMenuItem.separatorItem];
+    }
+    [self add:m title:old?@"更换应用 · 默认关闭新通道":@"选择应用 · 添加后拨开通道" icon:nil action:nil value:nil];
+    for(NSString *key in apps()){
+        Strip *found=[self find:key];
+        NSString *title=shorten(niceTitle(key));
+        if(found&&found!=old)title=[title stringByAppendingFormat:@"   ·  CH %02lu",(unsigned long)[strips indexOfObject:found]+1];
+        auto *i=[self add:m title:title icon:nil action:@selector(pick:) value:old?@[key,old->bid]:@[key]];
+        if(found)i.state=NSControlStateValueOn;
+        if(old&&found)i.enabled=NO;
+    }
+    [self pop:m from:sender];
+}
+-(void)sourceMenu:(NSButton*)sender{[self choices:sender replacing:[self strip:sender.tag]];}
+-(void)addChannel:(NSButton*)sender{[self choices:sender replacing:nil];}
+-(void)destMenu:(NSButton*)sender{
+    Strip *s=[self strip:sender.tag];if(!s)return;available=Audio::outputs();
+    NSMenu *m=[NSMenu new];m.autoenablesItems=NO;
+    auto *a=[self add:m title:@"LSX II  ·  AirPlay 2" icon:@"airplayaudio" action:@selector(chooseOutput:) value:@[s->bid,wireless]];
+    if([s air])a.state=NSControlStateValueOn;
+    [m addItem:NSMenuItem.separatorItem];
+    for(NSString *key in [available keysSortedByValueUsingSelector:@selector(localizedStandardCompare:)]){
+        auto *i=[self add:m title:outputName(available[key]) icon:nil action:@selector(chooseOutput:) value:@[s->bid,key]];
+        if([s->dest isEqual:key])i.state=NSControlStateValueOn;
+    }
+    [self pop:m from:sender];
+}
+-(void)setting:(NSMenuItem*)sender{
+    if(link)return;
+    delay=[sender.representedObject integerValue];
+    [NSUserDefaults.standardUserDefaults setInteger:delay forKey:@"lead-v1"];
+    [self drawState];
+}
+-(void)bufferMenu:(NSButton*)sender{
+    NSMenu *m=[NSMenu new];
+    for(NSArray *entry in @[@[@275,@"短缓冲  ·  275 ms"],@[@305,@"日常  ·  305 ms"],@[@520,@"稳定  ·  520 ms"]]){
+        auto *i=[self add:m title:entry.lastObject icon:nil action:@selector(setting:) value:entry.firstObject];
+        if([entry.firstObject integerValue]==delay)i.state=NSControlStateValueOn;
+    }
+    [self pop:m from:sender];
+}
+
+-(void)monitor:(id)sender{
+    NSString *identifier=@"io.github.lsxdeck.LSXMonitor";
+    NSString *path=[NSBundle.mainBundle.bundlePath.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"LSX Monitor.app"];
+    if(![[NSBundle bundleWithPath:path].bundleIdentifier isEqual:identifier])path=[@"~/Applications/LSX Monitor.app" stringByExpandingTildeInPath];
+    if(![[NSBundle bundleWithPath:path].bundleIdentifier isEqual:identifier]){
+        notice=@"未找到 LSX Monitor.app";[self show:nil];return;
+    }
+    auto *cfg=[NSWorkspaceOpenConfiguration configuration];cfg.activates=YES;cfg.createsNewApplicationInstance=NO;
+    [NSWorkspace.sharedWorkspace openApplicationAtURL:[NSURL fileURLWithPath:path] configuration:cfg completionHandler:^(NSRunningApplication *app,NSError *err){
+        if(err)dispatch_async(dispatch_get_main_queue(),^{self->notice=@"未能打开同步监看";[self show:nil];});
+    }];
+}
+-(void)buildPane{
+    menuPane=[[NSView alloc]initWithFrame:R(0,0,250,36)];
+    menuValue=[[MenuReadout alloc] initWithFrame:R(20,8,136,21)];
+    menuValue.bordered=NO;menuValue.selectable=NO;menuValue.editable=NO;menuValue.drawsBackground=NO;
+    menuValue.stringValue=@"音箱   —";menuValue.font=[NSFont monospacedDigitSystemFontOfSize:13 weight:NSFontWeightSemibold];
+    [menuPane addSubview:menuValue];__weak Deck *weak=self;
+    menuValue->increment=^(int delta){Deck *d=weak;if(d&&[d->remote enabled])[d->remote setTarget:[d->remote displayLevel]+delta];};
+    menuValue.alignment=NSTextAlignmentLeft;menuValue.textColor=NSColor.labelColor;
+    for(int j=0;j<2;j++){
+        NSButton *b=[NSButton buttonWithTitle:j?@"＋":@"−" target:self action:@selector(bump:)];
+        b.tag=j?2:-2;b.frame=R(156+39*j,3,38,30);b.bezelStyle=NSBezelStyleRounded;
+        b.accessibilityLabel=j?@"音箱音量加 1%":@"音箱音量减 1%";
+        [menuPane addSubview:b];if(j)menuMore=b;else menuLess=b;
+    }
+    [self updateSpeaker];
+}
+-(void)menuWillOpen:(NSMenu*)m{if(m==menu){menuOpen=YES;[remote refresh];}}
+-(void)menuDidClose:(NSMenu*)m{if(m==menu)menuOpen=NO;}
+-(void)menuNeedsUpdate:(NSMenu*)m{
+    if(m!=menu)return;[m removeAllItems];
+    [self add:m title:[self summaryLine] icon:@"hifispeaker.2" action:nil value:nil];
+    if(notice.length)[self add:m title:notice icon:nil action:nil value:nil];
+    if(!menuPane)[self buildPane];
+    NSMenuItem *panel=[NSMenuItem new];panel.view=menuPane;panel.enabled=YES;[m addItem:panel];
+    [m addItem:NSMenuItem.separatorItem];
+    [self add:m title:@"打开调音台" icon:@"slider.horizontal.3" action:@selector(show:) value:nil];
+    [self add:m title:@"打开同步监看" icon:@"rectangle.on.rectangle" action:@selector(monitor:) value:nil];
+    [m addItem:NSMenuItem.separatorItem];
+    auto *music=[self add:m title:@"仅网易云音乐" icon:@"music.note" action:@selector(solo:) value:cloudID];
+    if(link&&link->wanted.count==1&&[link->source isEqual:cloudID]&&!link->closing)music.state=NSControlStateValueOn;
+    auto *global=[self add:m title:@"全部声音" icon:@"macbook" action:@selector(all:) value:nil];
+    if(full)global.state=NSControlStateValueOn;
+    auto *appsItem=[self add:m title:@"单独转送其他应用" icon:@"app.dashed" action:nil value:nil];
+    appsItem.enabled=YES;NSMenu *sources=[NSMenu new];sources.autoenablesItems=NO;appsItem.submenu=sources;
+    NSArray *keys=apps();
+    for(NSString *key in keys){
+        if([key isEqual:cloudID])continue;
+        auto *i=[self add:sources title:shorten(niceTitle(key)) icon:nil action:@selector(solo:) value:key];
+        if(link&&[link->wanted containsObject:key])i.state=NSControlStateValueOn;
+    }
+    auto *extra=[self add:m title:@"耳机或其他输出" icon:@"headphones" action:nil value:nil];
+    extra.enabled=YES;NSMenu *devices=[NSMenu new];devices.autoenablesItems=NO;extra.submenu=devices;
+    available=Audio::outputs();
+    for(NSString *dev in [available keysSortedByValueUsingSelector:@selector(localizedStandardCompare:)]){
+        auto *dest=[self add:devices title:outputName(available[dev]) icon:nil action:nil value:nil];dest.enabled=YES;
+        NSMenu *sub=[NSMenu new];sub.autoenablesItems=NO;dest.submenu=sub;
+        for(NSString *key in keys){
+            auto *i=[self add:sub title:shorten(niceTitle(key)) icon:nil action:@selector(direct:) value:@[key,dev]];
+            Strip *s=[self find:key];if(s&&s->active&&[s->dest isEqual:dev])i.state=NSControlStateValueOn;
+        }
+    }
+    [m addItem:NSMenuItem.separatorItem];
+    [self add:m title:@"停止分流，恢复原输出" icon:@"stop.circle" action:@selector(stopAll:) value:nil].enabled=[self on];
+    [self add:m title:@"退出 LSX Deck" icon:nil action:@selector(quit:) value:nil].keyEquivalent=@"q";
 }
 -(void)show:(id)sender{
-    if(!win)[self buildWindow];[self update];
+    if(!win)return;
+    available=Audio::outputs();[self drawState];[remote refresh];
     [NSApp activateIgnoringOtherApps:YES];[win makeKeyAndOrderFront:nil];
 }
 -(BOOL)applicationShouldHandleReopen:(NSApplication*)app hasVisibleWindows:(BOOL)visible{[self show:nil];return YES;}
+-(void)quit:(id)sender{[NSApp terminate:nil];}
+-(NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)app{
+    quitting=YES;[tick invalidate];[remote stop];
+    for(Strip *s in strips)[s releaseLocal];
+    if(link&&!link->ended){
+        [link stop];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,12*NSEC_PER_SEC),dispatch_get_main_queue(),^{if(self->link)[NSApp replyToApplicationShouldTerminate:YES];});
+        return NSTerminateLater;
+    }
+    return NSTerminateNow;
+}
+-(void)sleep:(id)sender{
+    [self stopAll:nil];[remote stop];
+}
+-(void)startRemote{
+    remote=[SpeakerRemote new];__weak Deck *weak=self;
+    remote->changed=^{Deck *d=weak;if(d){[d updateSpeaker];[d indicators];}};
+}
+-(void)wake:(id)sender{[self startRemote];[self drawState];if(win.visible)[remote refresh];}
+
+
+-(BOOL)stalled:(const Feed&)f{
+    if(!f)return NO;
+    auto n=f->calls.load();f->stalls=n==f->observed?f->stalls+1:0;f->observed=n;
+    return f->bad.load()>5||f->stalls>=5;
+}
+-(void)watchRoutes{
+    auto dev=Audio::defaultOutput();fallback=Audio::name(dev);
+    if([self on]&&Audio::type(dev)==kAudioDeviceTransportTypeAirPlay){
+        [self stopAll:nil];notice=@"系统已选 AirPlay，分流已停";[self drawState];return;
+    }
+    BOOL resync=NO,changed=NO;
+    if(link&&link->ready){
+        Bank bank=std::atomic_load(&link->bank);
+        if(bank)for(auto &f:bank->tracks)if([self stalled:f]){
+            link->error=@"音频来源有变，已恢复原输出";[link stop];break;
+        }
+        NSString *uid=Audio::uid(dev);
+        if(uid.length&&![oldOutput isEqual:uid]){oldOutput=uid;resync=YES;}
+    }
+    NSDictionary *devices=Audio::outputs();
+    if(![available isEqual:devices]){available=devices;changed=YES;}
+    BOOL lost=NO;
+    for(Strip *s in strips)if(s->active&&![s air]&&(!available[s->dest]||[self stalled:s->local])){
+        s->active=NO;[s releaseLocal];lost=YES;notice=@"分流设备已断开，该通道已恢复原输出";
+    }
+    if(lost&&full){full=NO;notice=@"设备已断开，整机转送已停，避免误播";}
+    if(lost||resync)[self sync:resync];
+    else if(changed)[self drawState];else [self indicators];
+}
+-(void)pulse{
+    if(quitting)return;
+    BOOL visible=win.visible&&!win.miniaturized;
+    double now=NSDate.timeIntervalSinceReferenceDate;
+    if((visible||menuOpen)&&now>remote->nextRead)[remote refresh];
+    if(now>=nextCheck){
+        nextCheck=now+1.;
+        if(visible||link||[self on]||menuOpen)[self watchRoutes];
+        if(visible||menuOpen)[self updateSpeaker];
+        double interval=visible?1./30.:.25;
+        if(fabs(tick.timeInterval-interval)>.0001){
+            [tick invalidate];
+            tick=[NSTimer timerWithTimeInterval:interval target:self selector:@selector(pulse) userInfo:nil repeats:YES];
+            [NSRunLoop.mainRunLoop addTimer:tick forMode:NSRunLoopCommonModes];
+        }
+    }
+    if(!visible)return;
+    StereoReadout send,heard;
+    Bank bank;
+    if(link&&link->ready){
+        bank=std::atomic_load(&link->bank);
+        send=link->bridge.read(0);
+        if(link->playing&&(!remote->good||([remote->input isEqual:@"wifi"]&&!remote->muted&&remote->current>0)))
+            heard=link->bridge.read((uint32_t)link->ms+34);
+    }
+    [bars send:send heard:heard];
+    for(int i=0;i<3;i++){
+        Strip *s=[self strip:i];float pk=0;
+        if(s&&s->active){
+            Feed f=s->local?s->local:bank?bank->find(s->bid):Feed{};
+            if(f)pk=f->stripPeak.exchange(0)*.0001f*s->trim*.01f;
+        }
+        [ch[i].vu show:pk];
+    }
+}
+#ifdef MIXER_PROOF
+#include "../checks/Proof.inc"
+#endif
 -(void)applicationDidFinishLaunching:(NSNotification*)n{
     signal(SIGPIPE,SIG_IGN);
     NSArray<NSString*> *args=NSProcessInfo.processInfo.arguments;
+#ifdef MIXER_PROOF
+    [self prove];exit(0);
+#endif
     if(args.count==4&&[args[1] hasPrefix:@"--check"]){
         check=[Verifier new];[check run:args[2] type:args[1] latency:[args[3] intValue]];return;
     }
@@ -114,218 +691,16 @@ static NSArray *apps(){
         [NSApp terminate:nil];return;
     }
     [NSDistributedNotificationCenter.defaultCenter addObserver:self selector:@selector(show:) name:@"io.github.lsxdeck.LSXDeck.show" object:nil];
-    NSInteger d=[NSUserDefaults.standardUserDefaults integerForKey:@"lead-v1"];
-    delay=(d==520||d==275)?d:305;
-    volume=[NSUserDefaults.standardUserDefaults objectForKey:@"volume"]?std::clamp([NSUserDefaults.standardUserDefaults floatForKey:@"volume"],0.f,1.f):.68f;
+    [self loadSettings];[self startRemote];
     item=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
-    item.button.imagePosition=NSImageLeft;
-    menu=[NSMenu new];menu.delegate=self;menu.autoenablesItems=NO;item.menu=menu;
-    [self buildWindow];
-    fallback=Audio::name(Audio::defaultOutput());
-    tick=[NSTimer scheduledTimerWithTimeInterval:.2 target:self selector:@selector(pulse) userInfo:nil repeats:YES];
-    [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(stopAll:) name:NSWorkspaceWillSleepNotification object:nil];
-    [self update];
+    item.button.imagePosition=NSImageLeft;menu=[NSMenu new];menu.delegate=self;menu.autoenablesItems=NO;item.menu=menu;
+    available=Audio::outputs();fallback=Audio::name(Audio::defaultOutput());
+    [self buildWindow];[self drawState];
+    tick=[NSTimer timerWithTimeInterval:1./30. target:self selector:@selector(pulse) userInfo:nil repeats:YES];
+    [NSRunLoop.mainRunLoop addTimer:tick forMode:NSRunLoopCommonModes];
+    [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(sleep:) name:NSWorkspaceWillSleepNotification object:nil];
+    [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(wake:) name:NSWorkspaceDidWakeNotification object:nil];
     if(![args containsObject:@"--menu"])[self show:nil];
-}
--(void)menuNeedsUpdate:(NSMenu*)m{
-    if(m==choice.menu){[self fillApps:m titled:YES];return;}
-    if(m!=menu)return;
-    [m removeAllItems];
-    [self add:m title:link&&link->ready?[NSString stringWithFormat:@"%@  →  LSX II",niceTitle(link->source)]:@"LSX II" icon:@"hifispeaker.2" action:nil value:nil];
-    if(notice.length||link)[self add:m title:notice.length?notice:link->status icon:nil action:nil value:nil];
-    [m addItem:NSMenuItem.separatorItem];
-    auto *a=[self add:m title:@"仅网易云音乐" icon:@"music.note" action:@selector(music:) value:nil];
-    auto *b=[self add:m title:@"全部声音" icon:@"macbook" action:@selector(all:) value:nil];
-    if(link){a.state=[link->source isEqual:cloudID]?NSControlStateValueOn:0;b.state=[link->source isEqual:@"*"]?NSControlStateValueOn:0;}
-    auto *appsItem=[self add:m title:@"单独转送其他应用" icon:@"app.dashed" action:nullptr value:nil];
-    appsItem.enabled=YES;appsItem.submenu=[NSMenu new];[self fillApps:appsItem.submenu titled:NO];
-    auto *extra=[self add:m title:@"耳机或其他输出" icon:@"headphones" action:nullptr value:nil];
-    extra.enabled=YES;extra.submenu=[self localMenu];
-    [m addItem:NSMenuItem.separatorItem];
-    auto *s=[self add:m title:@"停止分流，恢复原输出" icon:@"stop.circle" action:@selector(stopAll:) value:nil];s.enabled=link||bool(local);
-    [self add:m title:@"打开控制面板…" icon:@"slider.horizontal.3" action:@selector(show:) value:nil];
-    [self add:m title:@"退出 LSX Deck" icon:nil action:@selector(quit:) value:nil].keyEquivalent=@"q";
-}
--(void)fillApps:(NSMenu*)m titled:(BOOL)title{
-    [m removeAllItems];
-    if(title)[self add:m title:@"单独转送其他应用…" icon:nil action:nil value:nil];
-    for(NSString *key in apps()){
-        if([key isEqual:cloudID])continue;
-        auto *i=[self add:m title:shorten(niceTitle(key)) icon:nil action:@selector(select:) value:key];
-        if(link&&[link->source isEqual:key])i.state=NSControlStateValueOn;
-    }
-}
--(NSMenu*)localMenu{
-    auto *m=[NSMenu new];m.autoenablesItems=NO;
-    auto *s=[self add:m title:secondApp.length?@"关闭这一路分流":@"把单个应用送到已连接的设备" icon:nil action:secondApp.length?@selector(unroute:):nullptr value:nil];
-    s.enabled=secondApp.length>0;
-    [m addItem:NSMenuItem.separatorItem];
-    NSDictionary *devices=Audio::outputs();
-    for(NSString *dev in [devices keysSortedByValueUsingSelector:@selector(localizedStandardCompare:)]){
-        NSMenuItem *it=[self add:m title:devices[dev] icon:nil action:nullptr value:nil];it.enabled=YES;
-        NSMenu *sub=[NSMenu new];sub.autoenablesItems=NO;
-        for(NSString *bid in apps()){
-            auto *x=[self add:sub title:shorten(niceTitle(bid)) icon:nil action:@selector(assign:) value:@[bid,dev]];
-            if([secondApp isEqual:bid]&&[secondUID isEqual:dev])x.state=NSControlStateValueOn;
-            if(link&&[bid isEqual:link->source])x.enabled=NO;
-        }
-        it.submenu=sub;
-    }
-    return m;
-}
--(void)other:(id)sender{
-    NSMenu *m=[self localMenu];
-    [m popUpMenuPositioningItem:nil atLocation:NSMakePoint(0,advanced.bounds.size.height+2) inView:advanced];
-}
--(void)setSource:(NSString*)key{
-    if(!key.length||quitting)return;
-    if([secondApp isEqual:key]){[self unroute:nil];}
-    notice=nil;
-    if(Audio::type(Audio::defaultOutput())==kAudioDeviceTransportTypeAirPlay){
-        notice=@"请先把 Mac 系统输出切回内置扬声器或耳机";[self show:nil];return;
-    }
-    if(link){
-        if(link->ready&&![link->source isEqual:key])[link replace:key excluding:secondApp];
-        else if(!link->closing)link->source=key;
-        [self update];return;
-    }
-    auto *c=[[LSXLink alloc] initWithSource:key skip:secondApp delay:delay gain:volume];
-    link=c;lastCalls=0;silent=0;
-    __weak Deck *owner=self;
-    c->changed=^{Deck *me=owner;if(me){me->lastCalls=0;me->silent=0;[me update];}};
-    c->completed=^{Deck *me=owner;if(me)[me disconnected];};
-    previousHardware=Audio::uid(Audio::defaultOutput());
-    if(![c launch]){[self disconnected];return;}
-    [self update];
-}
--(void)disconnected{
-    if(link&&link->error.length)notice=link->error;
-    link=nil;
-    if(quitting){[NSApp replyToApplicationShouldTerminate:YES];return;}
-    [self update];if(notice.length)[self show:nil];
-}
--(void)assign:(NSMenuItem*)sender{
-    NSString *key=[sender.representedObject firstObject],*uid=[sender.representedObject lastObject];
-    if(link&&[link->source isEqual:key])return;
-    notice=nil;
-    if(local){local->stop();local.reset();}
-    secondApp=nil;secondUID=nil;
-    if(![uid isEqual:Audio::uid(Audio::defaultOutput())]){
-        auto cap=std::make_shared<Audio::Capture>();
-        NSString *err=cap->open(key,uid);
-        if(err){notice=err;cap->stop();}
-        else{local=cap;localLast=0;localSilent=0;secondApp=key;secondUID=uid;}
-    }else if(link&&[link->source isEqual:@"*"]){
-        // Choosing the default device here simply excludes this app from a global tap.
-        secondApp=key;secondUID=uid;
-    }else notice=@"这个设备已经是 Mac 的默认输出";
-    if(link){
-        link->exclude=secondApp;
-        if(link->ready&&[link->source isEqual:@"*"])[link replace:@"*" excluding:secondApp];
-    }
-    [self update];if(notice)[self show:nil];
-}
--(void)unroute:(id)sender{
-    if(local){local->stop();local.reset();}
-    secondApp=nil;secondUID=nil;
-    if(link){link->exclude=nil;if(link->ready&&[link->source isEqual:@"*"])[link replace:@"*" excluding:nil];}
-    [self update];
-}
--(void)select:(NSMenuItem*)sender{[self setSource:sender.representedObject];}
--(void)music:(id)sender{[self setSource:cloudID];}
--(void)all:(id)sender{[self setSource:@"*"];}
--(void)setting:(id)sender{
-    delay=latency.indexOfSelectedItem==0?275:latency.indexOfSelectedItem==1?305:520;
-    [NSUserDefaults.standardUserDefaults setInteger:delay forKey:@"lead-v1"];
-    [self update];
-}
--(void)gain:(NSSlider*)s{
-    volume=s.floatValue*.01f;
-    [NSUserDefaults.standardUserDefaults setFloat:volume forKey:@"volume"];
-    if(link)[link applyVolume:volume];
-    value.stringValue=[NSString stringWithFormat:@"%d%%",(int)lround(volume*100)];
-}
--(void)stopAll:(id)sender{
-    notice=nil;
-    if(link)[link stop];
-    if(local){local->stop();local.reset();}
-    secondApp=nil;secondUID=nil;
-    [self update];
-}
--(void)quit:(id)sender{[NSApp terminate:nil];}
--(NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)app{
-    quitting=YES;
-    if(local){local->stop();local.reset();}
-    if(link&&!link->ended){
-        [link stop];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,12*NSEC_PER_SEC),dispatch_get_main_queue(),^{[NSApp replyToApplicationShouldTerminate:YES];});
-        return NSTerminateLater;
-    }
-    return NSTerminateNow;
-}
--(void)pulse{
-    cycle++;
-    float power=link?link->peak.exchange(0)/10000.f:0;
-    meter.doubleValue=std::max<double>(power>0?std::clamp(1.+20*std::log10(power)/54.,0.,1.):0.,meter.doubleValue*.57);
-    if(cycle%5!=0)return;
-    auto hardware=Audio::defaultOutput();
-    fallback=Audio::name(hardware);
-    if(link&&link->ready){
-        auto cap=std::atomic_load(&link->feed);
-        if(cap){
-            auto count=cap->calls.load();silent=count==lastCalls?silent+1:0;lastCalls=count;
-            if(cap->bad>5||silent>=4||Audio::type(hardware)==kAudioDeviceTransportTypeAirPlay){
-                link->error=@"音频来源有变，已恢复原输出";[link stop];
-            }else if(![previousHardware isEqual:Audio::uid(hardware)]){
-                previousHardware=Audio::uid(hardware);
-                [link replace:link->source excluding:secondApp];
-            }
-        }
-    }
-    if(secondUID){
-        auto dev=Audio::device(secondUID);
-        if(local){auto count=local->calls.load();localSilent=localLast==count?localSilent+1:0;localLast=count;}
-        if(!dev||(local&&(local->bad.load()>5||localSilent>5))||(!local&&dev!=hardware)){
-            [self stopAll:nil];notice=@"耳机或分流设备发生变化，已恢复原输出";
-        }
-    }
-    if(win.visible||cycle%5==0)[self update];
-}
--(void)update{
-    if(!win)return;
-    BOOL running=link&&link->ready;
-    BOOL stopping=link&&link->closing;
-    BOOL cloud=running&&[link->source isEqual:cloudID];
-    BOOL all=running&&[link->source isEqual:@"*"];
-    BOOL active=running||secondApp.length>0;
-    item.button.image=symbol(active?@"hifispeaker.2.fill":@"hifispeaker.2");
-    item.button.title=active?@" LSX ●":link?@" LSX …":@" LSX";
-    item.button.toolTip=running?[NSString stringWithFormat:@"%@ → LSX II",niceTitle(link->source)]:@"LSX Deck";
-    value.stringValue=[NSString stringWithFormat:@"%d%%",(int)lround(volume*100)];
-    headline.stringValue=notice.length?notice:(running?[NSString stringWithFormat:@"%@ → AirPlay 2",niceTitle(link->source)]:link?link->status:@"待命 · 点击下方按钮连接");
-    headline.textColor=notice.length?NSColor.systemOrangeColor:running?accent():NSColor.secondaryLabelColor;
-    subtitle.stringValue=running?@"切换音箱播放的内容":@"要让音箱播放什么？";
-    if(!fallback.length)fallback=Audio::name(Audio::defaultOutput());
-    if(secondApp.length){
-        localText.stringValue=[NSString stringWithFormat:@"另一路  %@ → %@",niceTitle(secondApp),Audio::name(Audio::device(secondUID))];
-    }else if(all)localText.stringValue=@"其他设备可在「耳机分流」里单独指定。";
-    else localText.stringValue=[NSString stringWithFormat:@"其余声音留在%@",fallback];
-    playMusic.bezelColor=cloud?accent():nil;playAll.bezelColor=all?accent():nil;
-    playMusic.enabled=playAll.enabled=choice.enabled=advanced.enabled=!stopping;
-    halt.enabled=(!stopping&&link)||secondApp.length;
-    latency.enabled=!link;
-    if(running){
-        auto cap=std::atomic_load(&link->feed);
-        if(cap){
-            bool hasSignal=cap->signalFrames.load()>0;
-            auto skips=cap->q.trims.load()+cap->q.holes.load()+cap->q.overruns.load();
-            if(skips>2)detail.stringValue=@"检测到音频中断，停止后可选择「稳定」。";
-            else detail.stringValue=hasSignal?@"正在转送 · Apple 无损音频 · 44.1 kHz · 立体声":@"正在等待音频，请在所选应用里播放。";
-        }
-    }else if(delay==275)detail.stringValue=@"缓冲较短，容易漏音。出声不稳时选「日常」。";
-    else if(delay==520)detail.stringValue=@"适合听歌。传输留有余量，声音响应会更慢。";
-    else detail.stringValue=@"缓冲是发送参数，实际出声还要算上设备处理时间。";
-    about.stringValue=link?@"关闭窗口仍会播放，点菜单栏 LSX 可以随时停止。":@"菜单栏 LSX 可以快速切换。无需更改系统默认输出。";
 }
 @end
 

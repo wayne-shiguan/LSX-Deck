@@ -29,17 +29,18 @@ def app(root,display,name,ident,src,more):
     exe.parent.mkdir(exist_ok=True,parents=True)
     call('/usr/bin/clang++','-std=c++17','-O2','-fobjc-arc','-mmacosx-version-min=26.0','-framework','Cocoa','-framework','CoreAudio','-framework','AVFoundation',src,'-o',exe)
     meta=dict(CFBundleDisplayName=display,CFBundleName=display,CFBundleExecutable=name,CFBundleIdentifier=ident,CFBundleVersion='1',CFBundleShortVersionString='1.0',CFBundlePackageType='APPL',LSMinimumSystemVersion='26.0',LSUIElement=True,NSHighResolutionCapable=True,NSPrincipalClass='NSApplication',**more)
+    if name=='LSXDeck':meta.update(CFBundleVersion='20',CFBundleShortVersionString='2.0')
     (con/'Info.plist').write_bytes(plistlib.dumps(meta))
 app(marker,'LSX Marker','LSXMarker','io.github.lsxdeck.LSXMarker','checks/Source.mm',{})
 sign(marker)
 app(main,'LSX Deck','LSXDeck','io.github.lsxdeck.LSXDeck','src/Deck.mm',dict(
     CFBundleIconFile='LSX.icns',
     NSAudioCaptureUsageDescription='把你选中的应用声音送到这对 KEF 或本机耳机。只在本机分流，不采集画面，不保存录音。',
-    NSLocalNetworkUsageDescription='仅在局域网内连接你的 LSX II，播放你选择的声音，并在结束时检查是否应恢复待机。',
+    NSLocalNetworkUsageDescription='在局域网连接 LSX II，读取和调节音箱音量，播放你指定的声音。',
     NSBonjourServices=['_airplay._tcp','_raop._tcp']))
 res=main/'Contents/Resources'
 res.mkdir(parents=True,exist_ok=True)
-for f in ('driver.py','air.py'):cp(base/'src'/f,res/f)
+for f in ('driver.py','air.py','speaker.py'):cp(base/'src'/f,res/f)
 cp(base/'src/receiver.py',res/'receiver.py')
 if (base/'README.md').exists():cp(base/'README.md',res/'README.md')
 if not (res/'LSX.icns').exists():
@@ -53,6 +54,6 @@ if not (runtime/'lib/python3.12/site-packages/pyatv/__init__.py').exists():
     cp(py/'lib/libpython3.12.dylib',runtime/'lib/libpython3.12.dylib')
     copytree(py/'lib/python3.12',runtime/'lib/python3.12',{'site-packages','idlelib','tkinter','test','tests','ensurepip','turtledemo','venv','config-3.12-darwin'})
     copytree(env,runtime/'lib/python3.12/site-packages',{'tests'})
-call(binary,'-I','-B','-c','import sys;sys.path.insert(0,'+repr(str(res))+');import pyatv,driver,air;print("Runtime ready",sys.prefix,air.FS)')
+call(binary,'-I','-B','-c','import sys;sys.path.insert(0,'+repr(str(res))+');import pyatv,driver,air,speaker;print("Runtime ready",sys.prefix,air.FS)')
 sign(main)
 print('OK',main)

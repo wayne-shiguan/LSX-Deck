@@ -106,6 +106,9 @@ struct Capture {
     std::atomic<int> bad{0};
     std::atomic<float> localGain{.65f};
     std::atomic<int> localPeak{0};
+    std::atomic<int> stripPeak{0};
+    uint64_t observed=0;
+    int stalls=0;
     LiveQueue q;
     ~Capture(){stop();}
     void stop(){
@@ -118,12 +121,13 @@ struct Capture {
         if(tap)AudioHardwareDestroyProcessTap(tap);
         tap=0;
     }
-    NSString *open(NSString *selected,NSString *targetUID=nil,NSString *exclude=nil,bool testOnly=false){
+    NSString *open(NSString *selected,NSString *targetUID=nil,NSString *exclude=nil,bool testOnly=false,NSArray<NSString*>* more=nil){
         bundle=selected;global=[selected isEqualToString:@"*"];skip=exclude;localUID=targetUID;
         auto procs=processes();
         auto keys=[NSMutableOrderedSet<NSNumber*> new];
         NSMutableSet<NSString*> *bundles=[members(global?exclude:selected,procs,keys) mutableCopy];
         if(global){
+            for(NSString *extra in more)[bundles unionSet:members(extra,procs,keys)];
             for(NSDictionary *p in procs)if([p[@"pid"] intValue]==getpid())[keys addObject:p[@"id"]];
             [bundles addObject:NSBundle.mainBundle.bundleIdentifier?:@"io.github.lsxdeck.LSXDeck"];
         }
@@ -189,6 +193,10 @@ struct Capture {
         a.frames.fetch_add(n,std::memory_order_relaxed);
         float peak=0;
         for(unsigned i=0;i<n;i++)peak=std::max(peak,std::max(std::abs(l[i*step]),std::abs(r[i*step])));
+        if(peak>.00001f){
+            int val=(int)(10000*std::min(peak,1.f)),old=a.stripPeak.load(std::memory_order_relaxed);
+            if(val>old)a.stripPeak.store(val,std::memory_order_relaxed);
+        }
         if(peak>.00001f)a.signalFrames.fetch_add(n,std::memory_order_relaxed);
         if(!a.isLocal){a.q.put(l,r,n,step);return noErr;}
         if(!out||!out->mNumberBuffers){a.bad++;return noErr;}
