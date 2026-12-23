@@ -94,7 +94,8 @@ struct PanelMain {
     DeviceButton *power,*earlier,*later,*monitorButton,*skinButton;
     NSTextField *paging,*hint,*playerState;
     TapeKey *tape[3];
-    BOOL tapeBusy;
+    BOOL tapeBusy,readingPlayer;
+    NSUInteger playerGeneration;
     NSString *tapeMessage;
     double tapeMessageUntil;
     NSMutableArray<Strip*> *strips;
@@ -200,7 +201,7 @@ struct PanelMain {
 -(Strip*)strip:(NSInteger)slot {
     NSInteger n=page*3+slot;
     if(full){if(n==0)return systemStrip;n--;}
-    return n>=0&&n<strips.count?strips[n]:nil;
+    return n>=0&&(NSUInteger)n<strips.count?strips[n]:nil;
 }
 -(Strip*)find:(NSString*)bid{
     for(Strip *s in strips)if([s->bid isEqual:bid])return s;
@@ -613,7 +614,7 @@ struct PanelMain {
         notice=@"未找到 LSX Monitor.app";[self show:nil];return;
     }
     auto *cfg=[NSWorkspaceOpenConfiguration configuration];cfg.activates=YES;cfg.createsNewApplicationInstance=NO;
-    [NSWorkspace.sharedWorkspace openApplicationAtURL:[NSURL fileURLWithPath:path] configuration:cfg completionHandler:^(NSRunningApplication *app,NSError *err){
+    [NSWorkspace.sharedWorkspace openApplicationAtURL:[NSURL fileURLWithPath:path] configuration:cfg completionHandler:^(NSRunningApplication *,NSError *err){
         if(err)dispatch_async(dispatch_get_main_queue(),^{self->notice=@"未能打开同步监看";[self show:nil];});
     }];
 }
@@ -686,8 +687,36 @@ struct PanelMain {
 }
 -(void)nowPlaying{
 #ifndef MIXER_PROOF
-    BOOL open=Transport::player()!=nil;
-    [self reflectPlayer:open active:open&&Transport::playing(Audio::processes())];
+    if(tapeBusy||readingPlayer||quitting)return;
+    NSRunningApplication *app=Transport::player();
+    if(!app){
+        playerGeneration++;
+        [self reflectPlayer:NO active:NO];
+        for(auto &key:tape)key.enabled=YES;
+        return;
+    }
+    if(!Transport::permitted(NO)){
+        [self reflectPlayer:YES active:Transport::playing(Audio::processes())];
+        for(auto &key:tape)key.enabled=YES;
+        return;
+    }
+    readingPlayer=YES;
+    NSUInteger generation=playerGeneration;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
+        @autoreleasepool{
+            Transport::Snapshot info;
+            Transport::inspect(app,info);
+            dispatch_async(dispatch_get_main_queue(),^{
+                self->readingPlayer=NO;
+                if(self->quitting||generation!=self->playerGeneration||self->tapeBusy||app.terminated)return;
+                [self reflectPlayer:YES active:info.state>=0?info.state==1:Transport::playing(Audio::processes())];
+                for(int i=0;i<3;i++){
+                    BOOL canPress=!(info.known&(1<<i))||(info.enabled&(1<<i));
+                    if(self->tape[i].enabled!=canPress)self->tape[i].enabled=canPress;
+                }
+            });
+        }
+    });
 #endif
 }
 -(void)feedback:(NSString*)s{
@@ -703,7 +732,7 @@ struct PanelMain {
         NSURL *url=[NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:cloudID];
         if(!tag&&url){
             [self feedback:@"正在打开网易云，打开后再按播放"];
-            [NSWorkspace.sharedWorkspace openApplicationAtURL:url configuration:[NSWorkspaceOpenConfiguration configuration] completionHandler:^(NSRunningApplication *running,NSError *error){
+            [NSWorkspace.sharedWorkspace openApplicationAtURL:url configuration:[NSWorkspaceOpenConfiguration configuration] completionHandler:^(NSRunningApplication *,NSError *error){
                 dispatch_async(dispatch_get_main_queue(),^{[self nowPlaying];if(error)[self feedback:@"无法打开网易云音乐"];});
             }];
         }else [self feedback:@"请先打开网易云音乐"];
@@ -712,13 +741,15 @@ struct PanelMain {
     if(!Transport::permitted(YES)){
         [self feedback:@"请在辅助功能中允许 LSX Deck"];return;
     }
-    tapeBusy=YES;[self feedback:nil];
+    playerGeneration++;tapeBusy=YES;[self feedback:nil];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
         @autoreleasepool{
-            NSString *message=Transport::send(app,tag);
+            Transport::Snapshot info;
+            NSString *message=Transport::inspect(app,info,tag+1);
             dispatch_async(dispatch_get_main_queue(),^{
                 if(self->quitting)return;
                 if(message)[self feedback:message];
+                else if(!tag&&info.state>=0)[self reflectPlayer:YES active:info.state==1];
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW,200*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
                     self->tapeBusy=NO;
                     if(!self->quitting)[self nowPlaying];
@@ -851,7 +882,7 @@ struct PanelMain {
 }
 @end
 
-int main(int argc,const char **argv){@autoreleasepool{
+int main(){@autoreleasepool{
     NSApplication *app=NSApplication.sharedApplication;
     [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
     __attribute__((objc_precise_lifetime)) Deck *d=[Deck new];app.delegate=d;[app run];(void)d;return 0;

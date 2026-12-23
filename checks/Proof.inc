@@ -31,6 +31,10 @@
     assert(!Transport::match(0,@"下一首")&&!Transport::match(-1,@"下一个")&&!Transport::match(1,@"播放")&&!Transport::match(1,nil));
     assert(!Transport::playing(@[@{@"on":@1,@"main":resolveID},@{@"on":@0,@"main":cloudID}]));
     assert(Transport::playing(@[@{@"on":@1,@"main":cloudID}]));
+    assert(Transport::stateForTitle(@"播放")==0&&Transport::stateForTitle(@"暂停")==1);
+    assert(Transport::stateForTitle(nil)==-1&&Transport::stateForTitle(@"其它")==-1);
+    assert(Transport::indexOf(@"上一个")==0&&Transport::indexOf(@"暂停")==1&&Transport::indexOf(@"下一个")==2);
+    assert(Transport::indexOf(@"喜欢歌曲")==-1&&Transport::indexOf(nil)==-1);
     [self reflectPlayer:YES active:YES];
     assert(tape[1]->playing&&[tape[1].title isEqual:@"暂停"]);
     for(auto &key:tape)assert(key.target==self&&key.action==@selector(transport:));
@@ -91,6 +95,20 @@
     press(buf,101,NSEventTypeLeftMouseDown);
     press(buf,-7,NSEventTypeLeftMouseUp);assert(delay==305);
     keypress(buf,110);assert(delay==380);
+    auto arrow=[&](unsigned short code,unichar symbol){
+        NSString *keyText=[NSString stringWithCharacters:&symbol length:1];
+        auto key=[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagFunction timestamp:104 windowNumber:win.windowNumber context:nil characters:keyText charactersIgnoringModifiers:keyText isARepeat:NO keyCode:code];
+        [buf keyDown:key];
+    };
+    arrow(123,NSLeftArrowFunctionKey);assert(delay==305);
+    arrow(123,NSLeftArrowFunctionKey);assert(delay==305);
+    arrow(124,NSRightArrowFunctionKey);assert(delay==380);
+    arrow(126,NSUpArrowFunctionKey);assert(delay==520);
+    arrow(126,NSUpArrowFunctionKey);assert(delay==520);
+    arrow(125,NSDownArrowFunctionKey);assert(delay==380);
+    assert([[buf accessibilityLabel] containsString:@"380"]);
+    assert([[out[0].lcd accessibilityValue] isEqual:@"380 ms"]);
+    assert([[out[1].lcd accessibilityValue] isEqual:@"34%"]);
     keypress(ch[0].rocker,70);assert(music->active);
     keypress(ch[0].rocker,15);assert(!music->active);
     keypress(ch[0].rocker,15);assert(!music->active);
@@ -98,7 +116,7 @@
     [self reflectPlayer:YES active:NO];
     assert(!tape[1]->playing&&[tape[1].title isEqual:@"播放"]);
     [self photo:@"paused.png"];
-    fprintf(stderr,"PASS 3-way buffer press / drag / cancel, channel detent idempotence, play-pause.\n");
+    fprintf(stderr,"PASS 3-way buffer press / drag / cancel / arrows / limits, readouts, channel detent idempotence, play-pause.\n");
     clickSide(78);assert(!full&&music->active);
     clickSide(182);assert(full&&all->routed&&!music->active&&later.enabled);
     link->wanted=@[@"*"];link->source=@"*";[self drawState];[self photo:@"switch-on.png"];

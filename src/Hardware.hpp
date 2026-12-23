@@ -91,5 +91,6 @@ static void threePresetRocker(NSRect b,NSInteger current,BOOL pressing,NSInteger
     transportIcon(pic,NSMidX(face)+(center&&!playing?.75:0),NSMidY(face),center?18.5:17,hue);
     if(center)[NSGraphicsContext restoreGraphicsState];
     if(down)fill(face,0x111313,3.5,.13);
+    if(!self.enabled)fill(face,0x999d9c,3.5,.53);
 }
 @end

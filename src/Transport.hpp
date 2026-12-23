@@ -45,29 +45,55 @@ static bool permitted(BOOL ask){
     NSDictionary *opts=@{(__bridge NSString*)kAXTrustedCheckOptionPrompt:@YES};
     return AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)opts);
 }
-// At most one AXPress per click. Never retry when a timeout leaves delivery
-// uncertain. Menu lookup and action run off the audio and AppKit threads.
-static NSString *send(NSRunningApplication *target,NSInteger tag){
+struct Snapshot {
+    int state=-1;     // -1 unknown, 0 paused, 1 playing
+    int known=0, enabled=0;
+};
+static int stateForTitle(NSString *s){
+    if([s isEqual:@"播放"]||[s isEqual:@"Play"])return 0;
+    if([s isEqual:@"暂停"]||[s isEqual:@"Pause"])return 1;
+    return -1;
+}
+static int indexOf(NSString *s){
+    for(int i=0;i<3;i++)if(match(i-1,s))return i;
+    return -1;
+}
+// Read the three available commands in one pass. An empty audio stream can
+// stay open for seconds after Pause, so prefer the player's own Play/Pause
+// menu item. No window, queue, track, account or other application is read.
+// Only an explicit mouse/keyboard action supplies a command to execute.
+static NSString *inspect(NSRunningApplication *target,Snapshot &snapshot,NSInteger requested=-1){
     if(!target||target.terminated||![target.bundleIdentifier isEqual:cloudID])return @"请先打开网易云音乐";
     if(!permitted(NO))return @"请在辅助功能中允许 LSX Deck";
     id application=CFBridgingRelease(AXUIElementCreateApplication(target.processIdentifier));
-    AXUIElementSetMessagingTimeout((__bridge AXUIElementRef)application,.55);
+    AXUIElementSetMessagingTimeout((__bridge AXUIElementRef)application,.45);
     id menu=findMenu(application);
     if(!menu)return @"未找到网易云的「控制」菜单";
     id selected=nil;
     for(id command in children(menu)){
         NSString *title=attribute(command,kAXTitleAttribute);
-        if(!match(tag,title))continue;
+        int i=indexOf(title);if(i<0)continue;
         if(![attribute(command,kAXRoleAttribute) isEqual:@"AXMenuItem"])continue;
-        if(selected)return @"网易云中有重名指令，未发送";
-        selected=command;
+        if(i==requested&&selected)return @"网易云中有重名指令，未发送";
+        if(i==1)snapshot.state=stateForTitle(title);
+        NSNumber *enabled=attribute(command,kAXEnabledAttribute);
+        if(enabled){
+            snapshot.known|=1<<i;
+            if(enabled.boolValue)snapshot.enabled|=1<<i;
+        }
+        if(i==requested)selected=command;
     }
-    if(!selected)return @"网易云当前没有这个播放指令";
-    if(![attribute(selected,kAXEnabledAttribute) boolValue])return @"网易云暂时不能执行这个操作";
+    if(requested==-1)return nil;
+    if(!selected||requested<0||requested>2)return @"网易云当前没有这个播放指令";
+    if(!(snapshot.enabled&(1<<requested)))return @"网易云暂时不能执行这个操作";
     if(target.terminated)return @"网易云音乐已退出";
     AXUIElementSetMessagingTimeout((__bridge AXUIElementRef)selected,.65);
+    // At most one AXPress per physical click. Never repeat on ambiguous timeout.
     auto outcome=AXUIElementPerformAction((__bridge AXUIElementRef)selected,kAXPressAction);
-    if(outcome==kAXErrorSuccess)return nil;
+    if(outcome==kAXErrorSuccess){
+        if(requested==1&&snapshot.state>=0)snapshot.state=1-snapshot.state;
+        return nil;
+    }
     if(outcome==kAXErrorAPIDisabled)return @"请在辅助功能中允许 LSX Deck";
     return @"网易云没有确认指令，请检查播放状态";
 }

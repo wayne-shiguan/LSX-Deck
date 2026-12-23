@@ -110,6 +110,11 @@ static NSString *compactName(NSString *name){
 @end
 @implementation Display
 -(BOOL)isFlipped{return YES;}
+-(BOOL)isAccessibilityElement{return YES;}
+-(NSString*)accessibilityRole{return NSAccessibilityStaticTextRole;}
+-(NSString*)accessibilityLabel{return milliseconds?@"发送缓冲":@"音箱读数";}
+-(id)accessibilityValue{return level<0?@"无读数":[NSString stringWithFormat:@"%d%@",level,milliseconds?@" ms":@"%"];}
+-(NSString*)accessibilityHelp{return self.toolTip;}
 -(void)show:(int)n dimmed:(BOOL)flag{if(level==n&&dim==flag)return;level=n;dim=flag;self.needsDisplay=YES;}
 -(void)drawRect:(NSRect)dirty{
     NSRect b=self.bounds;bezel(inset(b,1),5);
@@ -460,7 +465,7 @@ struct Lamp {
 
 // The status item and the menu header use the same brushed rocker as the deck.
 static NSImage *switchGlyph(BOOL active,BOOL pending){
-    auto *img=[NSImage imageWithSize:NSMakeSize(34,18) flipped:YES drawingHandler:^BOOL(NSRect b){
+    auto *img=[NSImage imageWithSize:NSMakeSize(34,18) flipped:YES drawingHandler:^BOOL(NSRect){
         NSRect shell=R(1,1.5,32,15);
         fill(shell,0x1c2022,5);edge(shell,0xffffff,5,.65,.52);
         int c=pending?kGold:kIce;
