@@ -1,9 +1,75 @@
-# LSX Deck v3.1.0
+# LSX Deck
 
-Player-aware favorites and negative feedback alongside playback keys
+把网易云音乐单独送到 KEF LSX II，会议、提示音和剪辑软件继续走 Mac 或耳机。菜单栏里的小调音台可以直接调音箱音量、切换缓冲和收藏正在听的歌。
 
-这是从较早的本机版本整理出的源码，用于查看历史差异。公开版统一改用外置音箱配置并移除了本机信息。请从 [当前版本](https://github.com/wayne-shiguan/LSX-Deck) 构建和使用。较早的低缓冲设置可能引起爆音。
+**macOS 26+ · Apple Silicon · KEF LSX II · 中文界面**　[English](docs/english.md) · [版本记录](CHANGELOG.md) · [MIT](LICENSE)
 
-This historical snapshot uses the public receiver configuration and contains no private build or listening data. Use the [current main branch](https://github.com/wayne-shiguan/LSX-Deck) for build instructions and the latest buffer presets.
+<p align="center">
+  <img src="docs/classic.png" width="48%" alt="经典双色。三列通道下方为双排播放键，音箱推子下方为三档缓冲">
+  <img src="docs/amber.png" width="48%" alt="琥珀橘。相同布局，使用高饱和橘黄色指示灯">
+</p>
 
-Original code is under the [MIT license](LICENSE). See [third-party notes](THIRD_PARTY.md).
+两张预览使用模拟音源和电平。面板为 466 × 474 点，按应用分通道。当前只对 **KEF LSX II** 做了设备识别和音量控制。其他 AirPlay 接收器、LSX II LT 和多房间播放尚未支持。
+
+## 安装
+
+这是源码发布。需装好 Xcode Command Line Tools 和 [uv](https://docs.astral.sh/uv/getting-started/installation/)。Mac 和音箱处于同一局域网，先在 KEF Connect 完成音箱设置。
+
+```bash
+git clone https://github.com/wayne-shiguan/LSX-Deck.git
+cd LSX-Deck
+./build.sh
+build/airenv/bin/python -I -B tools/configure.py
+```
+
+1. 构建脚本准备 Python 3.12 和锁定的依赖，在临时目录签名，解压核验后把两个应用压缩包放到它打印的 `build/output.*` 目录。
+2. 配置工具用 Bonjour 查找音箱。选编号，核对 AirPlay 名称，再输入 `y` 保存。发现不到时，可在命令末尾加 `--manual` 输入完整名称和 LSX II 的 Bonjour 主机名。工具只接受匹配的 `.local` 主机名。更换音箱后重新配置并重启应用。
+3. 解压 `LSX Deck.app.zip`，把应用放到个人「应用程序」目录。需要同步监看时，把解压出的 `LSX Monitor.app` 放在同一目录。首次打开前先退出旧版，保留旧应用副本。应用使用本机临时签名，没有开发者公证。
+4. 让 Mac 默认输出保持在本机或耳机，打开音乐播放器。在调音台选择应用、选择 LSX II、拨到 ON，等到屏幕显示 AirPlay 2 再播放。先把实体音量调低。退出或关闭总开关可恢复原输出。
+
+## 在调音台上操作
+
+| 位置 | 功能 |
+| --- | --- |
+| CH 01–03 | 点击通道名称换应用，空位加通道。旋钮调该路增益，去向选择 LSX II 或本机输出。超过三路可翻页。 |
+| 全部声音 | 向右打开整机发送。单独分给耳机等本机输出的应用继续走原去向。 |
+| 音箱音量 | 直接读写 LSX II 的音量，遵守音箱设置的上限。待机时先开通道唤醒。支持滚轮或拖动。 |
+| 发送电平与播出估算 | 左边来自发送端。右边按发送缓冲和设备状态估算，无法测量房间内的真实声压。 |
+| 上排播放键 | 上一首、播放或暂停、下一首。单独切歌不改变推荐。 |
+| 下排反馈键 | 红心只收藏，不切歌。中间显示播放器和状态。垃圾桶先提交不喜欢或减少推荐，收到确认再切一首。 |
+| 缓冲 | 音箱推子下方三档依次为闪电 305 ms、耳机 380 ms、沙漏 520 ms。可点、拖或滚动。出现爆音时向右调一档。 |
+
+**播放器跟随送到音箱的声音。** 支持 Mac 上的网易云音乐和「音乐」App。两者同时发声时，点中间小屏的播放器名称选择一路。没有开通道、没有授权或无法判断时，相应按键会变灰。iPhone 直接播放到音箱时，Mac 无法代替手机操作。
+
+- 网易云只匹配「控制」菜单的明确命令。普通歌单有时没有不喜欢，垃圾桶会停用，仍可直接按下一首。已收藏的歌不会再按一次取消。客户端版本、语言和播放场景会影响菜单命令。
+- Mac「音乐」通过 Apple Events 读写当前歌曲的收藏与不喜欢属性。无法确认曲目标识、歌曲已切换或没有反馈回执时，会停止后续操作。部分流媒体曲目、受保护的音频或服务端行为可能限制分流和反馈。
+- 垃圾桶不删除文件、不移出歌单、不取消红心。客户端提供合并的「不喜欢并跳过」时只发送一次。仅有单独反馈命令时，需确认成功才补发下一首。
+
+## 延迟与同步监看
+
+LSX Deck 通过 AirPlay 2 发送 44.1 kHz 双声道 ALAC。显示值是发送缓冲，实际出声还包括系统处理和音箱处理时间。它适合听歌和连续回看，游戏、实时录音监听和反复拖动时间线仍推荐有线输出。
+
+「同步监看」让选定窗口的**画面稍后显示**。跟随三档时起点为 367、442、582 ms，可在 0–650 ms 内调整。数值是对齐起点，建议用自己的声画测试片校准。它不会改变素材、时间线、原窗口或导出结果。
+
+## 权限与本地数据
+
+| 功能 | 何时需要 |
+| --- | --- |
+| 本地网络 | 发现并连接音箱、读取状态与音量。请在可信局域网使用。 |
+| 系统音频录制 | 使用 Core Audio 取得选定应用的声音。分流不需要麦克风。 |
+| 辅助功能，可选 | 在网易云一路点「允许控制」后使用，只操作该应用的「控制」菜单。系统层面这项权限范围较广，不需要播放键时可以不开。 |
+| 自动化 → 音乐，可选 | 仅在 Mac「音乐」一路主动请求控制时需要。 |
+| 窗口选择，可选 | 使用同步监看时通过系统选择器授权窗口。只在本机预览，不录制文件。 |
+
+音箱配置位于 `~/Library/Application Support/LSX Deck/speaker.json`，仅当前用户可读写。偏好保存在本机。音频在内存与局域网之间传递，应用不保存歌曲、麦克风录音或账户凭证。收藏和反馈由你正在使用的播放器提交给对应服务。不要把设备配置放进 Git。
+
+## 排障与开发
+
+- **连接不上**　确认音箱未被别的输入占用、Mac 未把整机输出切到 AirPlay，检查本地网络权限和配置名称。待机时打开 LSX II 通道会尝试唤醒。手动关闭后会按连接前的状态尝试恢复。
+- **控制键灰色**　先确认中间小屏显示正确的应用。若更新后旧权限不生效，可在系统设置的辅助功能列表移除旧条目，再添加你实际启动的版本。没有可确认的反馈命令时，垃圾桶会保持灰色。
+- **回退**　退出应用后换回保留的副本。旧标签主要供比较历史代码。建议在单独的工作目录中构建当前版本。
+- **测试**　构建后运行 `./check.sh`。在有图形桌面的 Mac 上运行 `./check.sh --panel` 可额外渲染两套皮肤并检查布局。测试用模拟音源、模拟菜单和系统解码器，不会改动真实音乐库。
+
+[源码与依赖说明](THIRD_PARTY.md) · [版本标签](https://github.com/wayne-shiguan/LSX-Deck/tags) · [发布页](https://github.com/wayne-shiguan/LSX-Deck/releases)
+
+自写代码按 [MIT 许可](LICENSE) 发布。第三方组件与商标归各自权利人所有。

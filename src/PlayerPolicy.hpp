@@ -3,8 +3,8 @@
 #include <functional>
 namespace Transport {
 enum Source:unsigned {None=0, Cloud=1, Apple=2};
-enum Action:int {Inspect=-1, Reject=0, Previous=1, Toggle=2, Next=3, Love=4};
-static constexpr int keyCount=Love+1;
+enum Action:int {Inspect=-1, Previous=0, Toggle=1, Next=2, Love=3, Reject=4};
+static constexpr int keyCount=Reject+1;
 static bool playbackKey(Action a){return a==Previous||a==Toggle||a==Next;}
 static NSString *bundle(unsigned source){
     return source==Cloud?@"com.netease.163music":source==Apple?@"com.apple.Music":nil;

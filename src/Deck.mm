@@ -183,25 +183,30 @@ struct PanelMain {
     auto &master=out[1];
     master.lcd=[[Display alloc] initWithFrame:R(352,152,90,38)];master.lcd->amber=YES;[body addSubview:master.lcd];
     master.fader=[self level:R(359,192,81,164) label:@"音箱音量" tag:1 action:@selector(slide:) rotary:NO hardware:YES];
-    // Keep transport actions together. Feedback keys flank the three playback keys.
-    playerTitle=[NSButton buttonWithTitle:@"播放控制" target:self action:@selector(choosePlayer:)];
-    playerTitle.frame=R(16,362,117,20);playerTitle.bordered=NO;playerTitle.alignment=NSTextAlignmentLeft;
-    playerTitle.font=[NSFont systemFontOfSize:12 weight:NSFontWeightBold];
+    // Transport lines up with CH 01–03. Separate rating from plain navigation.
+    // The negative action sits directly under Next, the only direction it goes.
+    playerTitle=[[SourceTitle alloc] initWithFrame:NSZeroRect];
+    playerTitle.title=@"播放控制";playerTitle.target=self;playerTitle.action=@selector(choosePlayer:);
+    playerTitle.frame=R(129,397,94,15);playerTitle.bordered=NO;playerTitle.alignment=NSTextAlignmentCenter;
+    playerTitle.font=[NSFont systemFontOfSize:11.5 weight:NSFontWeightBold];
     [body addSubview:playerTitle];
-    allowPlayer=[self button:SwitchKind::key rect:R(136,360,80,23) label:@"允许控制" action:@selector(authorizePlayer:) tag:0];
+    allowPlayer=[self button:SwitchKind::key rect:R(135,412,82,16) label:@"允许控制" action:@selector(authorizePlayer:) tag:0];
     allowPlayer.hidden=YES;
-    playerState=caption(body,@"等待音源",R(136,365,76,17),11.5);
-    playerState.alignment=NSTextAlignmentRight;
+    playerState=caption(body,@"等待音源",R(129,412,94,15),10.0);
+    playerState.alignment=NSTextAlignmentCenter;playerState.textColor=ink(kIce);
     for(int i=0;i<Transport::keyCount;i++){
-        const CGFloat x[]={13,53,92,140,179},w[]={38,39,48,39,38};
-        auto *t=[[TapeKey alloc]initWithFrame:R(x[i],383,w[i],43)];
+        const NSRect positions[]={
+            R(18,362,100,34), R(126,362,100,34), R(234,362,100,34),
+            R(18,396,100,33), R(234,396,100,33)
+        };
+        auto *t=[[TapeKey alloc]initWithFrame:positions[i]];
         tape[i]=t;t.bordered=NO;t.title=@"";t.buttonType=NSButtonTypeMomentaryPushIn;t.tag=i;
         t.target=self;t.action=@selector(transport:);
         [t player:@"播放控制" active:NO liked:NO enabled:NO hint:@"请先打开音乐通道"];[body addSubview:t];
     }
     auto &timing=out[0];
-    timing.lcd=[[Display alloc] initWithFrame:R(379,361,72,22)];timing.lcd->milliseconds=YES;[body addSubview:timing.lcd];
-    timing.fader=[self level:R(234,383,218,43) label:@"无线缓冲" tag:0 action:@selector(slide:) rotary:NO hardware:NO];
+    timing.lcd=[[Display alloc] initWithFrame:R(375,363,77,25)];timing.lcd->milliseconds=YES;[body addSubview:timing.lcd];
+    timing.fader=[self level:R(344,390,108,39) label:@"无线缓冲" tag:0 action:@selector(slide:) rotary:NO hardware:NO];
     timing.fader->stepped=YES;timing.fader.maxValue=2;
     skinButton=[self button:SwitchKind::menu rect:R(15,437,86,29) label:@"皮肤" action:@selector(skinPicker:) tag:0];
     hint=caption(body,@"",R(103,443,235,18),11);
@@ -600,7 +605,7 @@ struct PanelMain {
         if([v isKindOfClass:NSTextField.class])((NSTextField*)v).textColor=ink(kText);
         v.needsDisplay=YES;
     }
-    hint.textColor=ink(0x384242);playerTitle.contentTintColor=ink(kText);body.needsDisplay=YES;
+    hint.textColor=ink(0x384242);playerState.textColor=ink(kIce);body.needsDisplay=YES;
     menuPane.needsDisplay=YES;
     for(NSView *v in menuPane.subviews)v.needsDisplay=YES;
     if(remote&&item){[self updateSpeaker];[self indicators];}

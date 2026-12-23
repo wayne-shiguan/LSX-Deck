@@ -95,8 +95,9 @@ static NSString *compactName(NSString *name){
     engrave(15,160,319,.85);engrave(340,128,1,226);
     typeIn(@"音箱音量",R(341,128,111,21),12.5,kText,NSFontWeightBold);
     engrave(15,359,436,.9);
-    engrave(225,366,1,58);
-    typeIn(@"无线缓冲",R(239,362,100,20),12,kText,NSFontWeightBold,NSTextAlignmentLeft);
+    bezel(R(127,397,98,31),5);
+    engrave(340,364,1,62);
+    typeIn(@"缓冲",R(343,363,32,24),11.5,kText,NSFontWeightBold);
     engrave(15,431,436,.9);
 }
 @end
@@ -230,7 +231,7 @@ enum class SwitchKind {key,menu,patch,rocker,power,monitor,spare};
         neutralBadge(iconBox);
     }
     int textColor=!self.enabled?0x858b8a:on?(isAmber()?0x202020:kIce):black?0xf2f3ee:kText;
-    typeIn(legend,R(l,down?.2:-.8,w-l-(arrow?14:3),h),kind==SwitchKind::menu&&w<88?11:12,textColor,NSFontWeightSemibold);
+    typeIn(legend,R(l,down?.2:-.8,w-l-(arrow?14:3),h),h<20?10:(kind==SwitchKind::menu&&w<88?11:12),textColor,NSFontWeightSemibold);
     if(arrow){
         seg(w-14,h/2-2,w-11,h/2+1,textColor,1.2);seg(w-11,h/2+1,w-8,h/2-2,textColor,1.2);
     }

@@ -57,6 +57,15 @@ static void threePresetRocker(NSRect b,NSInteger current,BOOL pressing,NSInteger
         rockerFace(loc,j==current,pressing&&touch==j,icons[j],YES,kIce);
     }
 }
+// The player selector and its status share the small display under Play.
+@interface SourceTitle:NSButton
+@end
+@implementation SourceTitle
+-(BOOL)isFlipped{return YES;}
+-(void)drawRect:(NSRect)rect{
+    typeIn(self.title,self.bounds,10.5,self.highlighted?kIce:0xeaf0ed,NSFontWeightSemibold);
+}
+@end
 @interface TapeKey:NSButton {
 @public
     BOOL playing,liked;
@@ -97,9 +106,9 @@ static void threePresetRocker(NSRect b,NSInteger current,BOOL pressing,NSInteger
     }
     if(lit&&isAmber()){
         // Amber lens over a dark contour, consistent with the single-accent finish.
-        transportIcon(@"heart.fill",NSMidX(face),NSMidY(face),22,0x6f7172);
+        transportIcon(@"heart.fill",NSMidX(face),NSMidY(face),20,0x6f7172);
     }
-    transportIcon(pic,NSMidX(face)+(center&&!playing?.75:0),NSMidY(face),heart?19.5:center?18.5:17.5,hue);
+    transportIcon(pic,NSMidX(face)+(center&&!playing?.75:0),NSMidY(face),heart?17.5:center?16.5:self.tag==Reject?16:17,hue);
     if(center&&self.enabled)[NSGraphicsContext restoreGraphicsState];
     if(down)fill(face,0x111313,3.5,.13);
     if(!self.enabled&&!lit)fill(face,0x949998,3.5,.29);

@@ -44,7 +44,7 @@ static NSString *reasonTitle(NSString *code){
     NSTask *child;
     NSString *source,*exclude,*status,*error;
     NSInteger ms;
-    BOOL ended,ready,closing;
+    BOOL ended,ready,closing,opening;
     std::atomic<bool> interrupt;
     std::atomic<uint64_t> pulls,signalled;
     std::atomic<int> peak;
@@ -58,6 +58,7 @@ static NSString *reasonTitle(NSString *code){
 -(BOOL)configure:(NSArray<NSString*>*)inputs skip:(NSArray<NSString*>*)omit levels:(NSDictionary*)gains force:(BOOL)force;
 -(void)stop;
 -(void)endSource;
+-(void)beginSource;
 -(void)applyVolume:(float)value;
 -(void)event:(NSDictionary*)e;
 -(BOOL)replace:(NSString*)newSource excluding:(NSString*)other;
@@ -87,6 +88,62 @@ static NSString *reasonTitle(NSString *code){
     }
     if(gone)for(auto &f:gone->tracks)f->stop();
     ready=NO;
+}
+// Starting a new Core Audio tap may wait for the system permission sheet.
+// Leave the UI and the AirPlay pull loop responsive. Only publish a fully
+// started set of taps if the user still wants this exact route.
+-(void)beginSource{
+    if(ready||closing||ended||opening||!wanted.count)return;
+    NSArray *inputs=[wanted copy], *omit=[excluded copy];
+    opening=YES;
+    status=@"正在接入 Mac 音频…";
+    if(changed)changed();
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,1500*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+        if(self->opening&&!self->closing&&!self->ended){
+            self->status=@"等待 Mac 音频 · 请查看系统提示";
+            if(self->changed)self->changed();
+        }
+    });
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        @autoreleasepool{
+            auto prepared=std::make_shared<MixInputs>();
+            NSString *problem=nil;
+            for(NSString *key in inputs){
+                if(self->interrupt.load())break;
+                auto f=std::make_shared<Audio::Capture>();
+#ifdef LSX_STARTUP_TEST
+                problem=simulateOpen(f,key);
+#else
+                problem=f->open(key,nil,omit.firstObject,false,omit);
+#endif
+                if(problem)break;
+                prepared->tracks.push_back(f);
+            }
+            dispatch_async(dispatch_get_main_queue(),^{
+                self->opening=NO;
+                if(self->closing||self->ended||self->interrupt.load())return;
+                if(![self->wanted isEqual:inputs]||![self->excluded isEqual:omit]){
+                    for(auto &f:prepared->tracks)f->stop();
+                    [self beginSource];
+                    return;
+                }
+                if(problem||prepared->tracks.size()!=inputs.count){
+                    self->error=problem?:@"系统音频启动未完成";
+                    [self stop];return;
+                }
+                for(auto &f:prepared->tracks){
+                    NSNumber *level=self->levels[f->bundle];
+                    f->q.gain=level?std::clamp(level.floatValue,0.f,1.f):1.f;
+                }
+                self->openedExclusions=omit;
+                std::atomic_store(&self->bank,prepared);
+                std::atomic_store(&self->feed,prepared->tracks.front());
+                self->ready=YES;
+                self->status=@"已连接";
+                if(self->changed)self->changed();
+            });
+        }
+    });
 }
 -(BOOL)replace:(NSString*)newSource excluding:(NSString*)other{
     return [self configure:@[newSource] skip:other?@[other]:@[] levels:levels force:YES];
@@ -130,7 +187,7 @@ static NSString *reasonTitle(NSString *code){
     if([kind isEqual:@"waking"])status=@"正在唤醒音箱…";
     else if([kind isEqual:@"retry"])status=[NSString stringWithFormat:@"正在重连 · 第 %@ 次",e[@"attempt"]];
     else if([kind isEqual:@"connected"]){playing=YES;status=@"正在同步…";}
-    else if([kind isEqual:@"ready"]){[self configure:wanted skip:excluded levels:levels force:YES];return;}
+    else if([kind isEqual:@"ready"]){[self beginSource];return;}
     else if([kind isEqual:@"preset"]){return;}
     else if([kind isEqual:@"traffic"]){stats=e;return;}
     else if([kind isEqual:@"play-state"]){playing=[e[@"playing"] boolValue];return;}
@@ -231,7 +288,7 @@ static NSString *reasonTitle(NSString *code){
         }
     });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,38*NSEC_PER_SEC),dispatch_get_main_queue(),^{
-        if(!self->ready&&!self->closing&&!self->ended){self->error=@"连接超时，请检查本地网络权限";[self stop];}
+        if(!self->ready&&!self->opening&&!self->closing&&!self->ended){self->error=@"连接超时，请检查本地网络权限";[self stop];}
     });
     return YES;
 }

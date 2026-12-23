@@ -8,12 +8,7 @@ if ! test -x build/airenv/bin/python; then
     uv venv --managed-python --no-project --python 3.12 build/airenv
 fi
 PY=build/airenv/bin/python
+"$PY" -I -B -c 'import sys; assert sys.version_info[:2] == (3,12), "Use a uv-managed Python 3.12"'
 uv pip install --python "$PY" -r requirements-lock.txt
-out=$(mktemp -d "$PWD/build/output.XXXXXX")
-"$PY" -I -B tools/package.py "$out"
-"$PY" -I -B tools/monitorbuild.py "$out"
-for app in "LSX Deck" "LSX Monitor"; do
-    codesign --verify --deep --strict "$out/$app.app"
-done
-printf '\nBuilt LSX Deck and LSX Monitor in %s\n' "$out"
+"$PY" -I -B tools/distribute.py
 printf 'Configure your speaker with  build/airenv/bin/python -I -B tools/configure.py\n'

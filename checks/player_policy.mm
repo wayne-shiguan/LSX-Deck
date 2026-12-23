@@ -38,7 +38,7 @@ int main(){@autoreleasepool{
     assert(slot(command(@"上一个"))==Previous&&slot(command(@"Previous Track"))==Previous);
     for(auto a:{Previous,Next,Toggle})assert(playbackKey(a)&&state('a').available(a));
     for(auto a:{Reject,Love,Inspect})assert(!playbackKey(a));
-    assert(keyCount==5&&Previous<Toggle&&Toggle<Next&&Reject<Previous&&Next<Love);
+    assert(keyCount==5&&Previous<Toggle&&Toggle<Next&&Next<Love&&Love<Reject);
     assert(slot(command(@"减少推荐"))==Reject&&slot(command(@"不喜欢"))==Reject);
     for(NSString *str in @[@"删除",@"从资料库删除",@"从歌单移除",@"移到废纸篓",@"取消收藏",@"取消红心",@"Remove",@"Delete",@"不像这首歌",@"上一层",@"Unlike"]){
         assert(command(str)==Entry::Other);

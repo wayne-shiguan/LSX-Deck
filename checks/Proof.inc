@@ -1,9 +1,30 @@
 // Compiled solely in the offscreen layout test. No network, audio or saved settings.
+// Export the app's own view in sRGB without display-specific ICC or EXIF
+// data. The simulated panel can be shared without identifying the monitor.
+-(NSData*)previewPNG:(NSBitmapImageRep*)pixels{
+    NSBitmapImageRep *rgbPixels=[pixels bitmapImageRepByConvertingToColorSpace:NSColorSpace.sRGBColorSpace
+                                                               renderingIntent:NSColorRenderingIntentDefault];
+    NSData *encoded=[rgbPixels representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+    if(encoded.length<8)abort();
+    const auto *bytes=(const unsigned char *)encoded.bytes;
+    NSMutableData *pngBytes=[NSMutableData dataWithBytes:bytes length:8];
+    for(NSUInteger i=8;i<encoded.length;){
+        if(encoded.length-i<12)abort();
+        uint32_t length;memcpy(&length,bytes+i,4);
+        const NSUInteger size=(NSUInteger)ntohl(length)+12;
+        if(size>encoded.length-i)abort();
+        const auto *kind=bytes+i+4;
+        if(!(kind[0]&32)||!memcmp(kind,"sRGB",4)||!memcmp(kind,"tRNS",4)||!memcmp(kind,"pHYs",4))
+            [pngBytes appendBytes:bytes+i length:size];
+        i+=size;
+    }
+    return pngBytes;
+}
 -(void)photo:(NSString*)name{
     [body layoutSubtreeIfNeeded];[body displayIfNeeded];
     NSBitmapImageRep *pixels=[body bitmapImageRepForCachingDisplayInRect:body.bounds];
     [body cacheDisplayInRect:body.bounds toBitmapImageRep:pixels];
-    NSData *png=[pixels representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+    NSData *png=[self previewPNG:pixels];
     if(![png writeToFile:[@"build/" stringByAppendingString:name] atomically:YES])abort();
 }
 -(void)menuPhoto:(NSString*)name{
@@ -16,7 +37,7 @@
     menuPane.frameOrigin=NSMakePoint(10,7);[v addSubview:menuPane];
     [v layoutSubtreeIfNeeded];[v displayIfNeeded];
     auto *pixels=[v bitmapImageRepForCachingDisplayInRect:v.bounds];[v cacheDisplayInRect:v.bounds toBitmapImageRep:pixels];
-    [[pixels representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[@"build/" stringByAppendingString:name] atomically:YES];
+    [[self previewPNG:pixels] writeToFile:[@"build/" stringByAppendingString:name] atomically:YES];
     [menuPane removeFromSuperview];
 }
 -(void)prove{
@@ -47,8 +68,13 @@
     assert(tape[Previous].enabled&&tape[Next].enabled&&tape[Toggle].enabled);
     for(int i=0;i<keyCount;i++){
         assert(tape[i].tag==i);
-        if(i)assert(NSMaxX(tape[i-1].frame)<=NSMinX(tape[i].frame));
     }
+    assert(NSMidX(tape[Toggle].frame)==NSMidX(playerTitle.frame));
+    assert(NSMidX(tape[Previous].frame)==NSMidX(tape[Love].frame));
+    assert(NSMidX(tape[Next].frame)==NSMidX(tape[Reject].frame));
+    assert(NSMaxY(tape[Next].frame)<=NSMinY(tape[Reject].frame));
+    for(int i=0;i<3;i++)assert(NSMidX(tape[i].frame)==NSMidX(ch[i].rocker.frame));
+    assert(NSMinX(out[0].fader.frame)>340&&NSMaxX(tape[Reject].frame)<340);
     for(auto &key:tape)assert(key.target==self&&key.action==@selector(transport:));
     for(NSView *v in body.subviews)if(!v.hidden){
         assert(NSContainsRect(body.bounds,v.frame));
@@ -115,15 +141,15 @@
         press(v,x,NSEventTypeLeftMouseDown);press(v,x,NSEventTypeLeftMouseUp);
     };
     auto buf=out[0].fader;
-    press(buf,35,NSEventTypeLeftMouseDown);assert(delay==380);
-    press(buf,195,NSEventTypeLeftMouseDragged);assert(delay==380);
-    press(buf,195,NSEventTypeLeftMouseUp);assert(delay==520);
-    keypress(buf,36);assert(delay==305);
+    press(buf,17,NSEventTypeLeftMouseDown);assert(delay==380);
+    press(buf,91,NSEventTypeLeftMouseDragged);assert(delay==380);
+    press(buf,91,NSEventTypeLeftMouseUp);assert(delay==520);
+    keypress(buf,18);assert(delay==305);
     [self photo:@"lightning.png"];
     [self displayPlayer:heart];[self photo:@"saved-amber.png"];[self displayPlayer:cloud];
-    press(buf,101,NSEventTypeLeftMouseDown);
+    press(buf,54,NSEventTypeLeftMouseDown);
     press(buf,-7,NSEventTypeLeftMouseUp);assert(delay==305);
-    keypress(buf,110);assert(delay==380);
+    keypress(buf,54);assert(delay==380);
     auto arrow=[&](unsigned short code,unichar symbol){
         NSString *keyText=[NSString stringWithCharacters:&symbol length:1];
         auto key=[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagFunction timestamp:104 windowNumber:win.windowNumber context:nil characters:keyText charactersIgnoringModifiers:keyText isARepeat:NO keyCode:code];
