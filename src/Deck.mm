@@ -70,7 +70,6 @@ struct PanelStrip {
 struct PanelMain {
     Display *lcd=nil;
     LevelControl *fader=nil;
-    DeviceButton *minus=nil,*plus=nil;
 };
 
 #ifdef MIXER_PROOF
@@ -90,7 +89,8 @@ struct PanelMain {
     NSStatusItem *item;NSMenu *menu;
     NSWindow *win;Chassis *body;DeckScreen *screen;BridgeView *bars;
     PanelStrip ch[3];PanelMain out[2];
-    DeviceButton *power,*all,*earlier,*later,*monitorButton,*skinButton;
+    AllSoundsSwitch *all;
+    DeviceButton *power,*earlier,*later,*monitorButton,*skinButton;
     NSTextField *paging,*hint;
     NSMutableArray<Strip*> *strips;
     NSInteger page,delay;
@@ -158,20 +158,17 @@ struct PanelMain {
     for(int i=0;i<2;i++){
         int x=269+92*i;auto &f=out[i];NSString *title=i?@"音箱音量":@"无线缓冲";
         f.lcd=[[Display alloc] initWithFrame:R(x+5,153,81,38)];f.lcd->amber=i;f.lcd->milliseconds=!i;[body addSubview:f.lcd];
-        f.fader=[self level:R(x+7,194,78,143) label:title tag:i action:@selector(slide:) rotary:NO hardware:i];
+        f.fader=[self level:R(x+7,195,78,170) label:title tag:i action:@selector(slide:) rotary:NO hardware:i];
         if(!i){f.fader->stepped=YES;f.fader.maxValue=2;}
-        f.minus=[self button:SwitchKind::key rect:R(x+5,340,40,31) label:@"−" action:@selector(bump:) tag:i?-2:-1];
-        f.plus=[self button:SwitchKind::key rect:R(x+46,340,40,31) label:@"＋" action:@selector(bump:) tag:i?2:1];
-        f.minus.accessibilityLabel=[title stringByAppendingString:i?@"减 1%":@"减一档"];
-        f.plus.accessibilityLabel=[title stringByAppendingString:i?@"加 1%":@"加一档"];
     }
     earlier=[self button:SwitchKind::key rect:R(15,386,29,33) label:@"‹" action:@selector(turn:) tag:-1];
     earlier.accessibilityLabel=@"上一页";paging=caption(body,@"1/1",R(44,394,37,18),11,YES);
     later=[self button:SwitchKind::key rect:R(81,386,29,33) label:@"›" action:@selector(turn:) tag:1];
     later.accessibilityLabel=@"下一页";
-    [self button:SwitchKind::key rect:R(116,386,88,33) label:@"＋ 通道" action:@selector(addChannel:) tag:3];
-    all=[self button:SwitchKind::key rect:R(210,386,115,33) label:@"全部声音" action:@selector(all:) tag:0];
-    all.toolTip=@"把全部声音送往 LSX，已指定到耳机等设备的通道仍单独播放。";
+    all=[[AllSoundsSwitch alloc]initWithFrame:R(118,382,202,41)];
+    all.bordered=NO;all.buttonType=NSButtonTypeMomentaryPushIn;all.target=self;all.action=@selector(all:);
+    all.toolTip=@"向左关闭，向右开启整机发送。已单独分配给耳机或其他本机输出的应用保持原去向。";
+    [body addSubview:all];
     monitorButton=[self button:SwitchKind::monitor rect:R(331,386,120,33) label:@"同步监看 ↗" action:@selector(monitor:) tag:0];
     monitorButton.toolTip=@"打开 LSX Monitor，延后预览画面来对齐无线声音";
     skinButton=[self button:SwitchKind::menu rect:R(15,433,86,30) label:@"皮肤" action:@selector(skinPicker:) tag:0];
@@ -236,8 +233,8 @@ struct PanelMain {
     NSInteger n=[remote displayLevel];BOOL can=[remote enabled];
     auto &f=out[1];[f.lcd show:(int)n dimmed:!can];
     f.fader.enabled=can;[self syncValue:f.fader n:std::max<NSInteger>(0,n)];
-    f.minus.enabled=menuLess.enabled=can&&n>0;
-    f.plus.enabled=menuMore.enabled=can&&n<remote->maximum;
+    menuLess.enabled=can&&n>0;
+    menuMore.enabled=can&&n<remote->maximum;
     if(!can||(remote->lastIssue>0&&NSDate.timeIntervalSinceReferenceDate-remote->lastIssue<.12))f.fader->dragging=NO;
     menuValue.stringValue=[NSString stringWithFormat:@"音箱  %@%@",pct(n),remote->muted&&remote->good?@" 静音":@""];
     menuValue.textColor=ink(can?kGold:0x9da39f);
@@ -317,7 +314,8 @@ struct PanelMain {
 -(void)drawState{
     if(!body)return;
     BOOL enabled=[self on];
-    NSInteger pages=std::max<NSInteger>(1,(strips.count+(full?1:0)+2)/3);
+    NSInteger used=(NSInteger)strips.count+(full?1:0);
+    NSInteger pages=1+used/3; // Always expose one empty channel, even on a full page.
     page=std::clamp<NSInteger>(page,0,pages-1);
     if(body->page!=page){body->page=(int)page;body.needsDisplay=YES;}
     paging.stringValue=[NSString stringWithFormat:@"%ld/%ld",(long)page+1,(long)pages];
@@ -326,7 +324,7 @@ struct PanelMain {
     for(int i=0;i<3;i++){
         auto &p=ch[i];Strip *s=[self strip:i];
         p.choose.hidden=p.patch.hidden=p.knob.hidden=p.vu.hidden=p.percent.hidden=p.rocker.hidden=!s;
-        p.spare.hidden=s!=nil;
+        p.spare.hidden=page*3+i!=used;
         if(!s)continue;
         p.choose->kind=s==systemStrip?SwitchKind::key:SwitchKind::menu;
         p.patch->kind=s==systemStrip?SwitchKind::key:SwitchKind::patch;
@@ -344,7 +342,7 @@ struct PanelMain {
     }
     [power show:enabled?@"总开关 已开":@"总开关 已关" active:enabled];power.accessibilityLabel=power->legend;
     power.toolTip=enabled?@"停止所有分流，恢复原输出":@"重新开启上次关闭的通道";
-    [all show:@"全部声音" active:full];
+    [all reflect:full];
     [self displayLead];
     [self updateSpeaker];[self indicators];
 }
@@ -352,7 +350,6 @@ struct PanelMain {
 -(void)displayLead{
     int pos=delay==275?0:delay==520?2:1;
     auto &f=out[0];[f.lcd show:(int)delay dimmed:NO];[self syncValue:f.fader n:pos];
-    f.minus.enabled=pos>0;f.plus.enabled=pos<2;
     NSString *name=pos==0?@"短缓冲":pos==1?@"日常":@"稳定";
     f.fader.accessibilityLabel=[NSString stringWithFormat:@"无线缓冲 %@ %ld 毫秒",name,(long)delay];
     f.fader.toolTip=@"从下到上 · 闪电 275 ms，耳机 305 ms，沙漏 520 ms。滚轮一格换一档，双击回中间。";
@@ -374,9 +371,7 @@ struct PanelMain {
     else [self setLeadPosition:sender.integerValue];
 }
 -(void)bump:(NSButton*)sender{
-    NSInteger change=sender.tag>0?1:-1;
-    if(labs(sender.tag)==2){if([remote enabled])[remote setTarget:[remote displayLevel]+change];}
-    else [self setLeadPosition:out[0].fader.integerValue+change];
+    if([remote enabled])[remote setTarget:[remote displayLevel]+(sender.tag>0?1:-1)];
 }
 -(void)trim:(LevelControl*)sender{
     Strip *s=[self strip:sender.tag];if(!s)return;
@@ -402,6 +397,9 @@ struct PanelMain {
 }
 -(void)sync:(BOOL)force{
     if(quitting)return;
+#ifdef MIXER_PROOF
+    [self drawState];return; // UI tests cannot change any audio route.
+#endif
     auto inputs=[NSMutableArray new],skip=[NSMutableArray new];
     auto levels=[NSMutableDictionary new];
     if(full){[inputs addObject:@"*"];levels[@"*"]=@(systemStrip->trim*.01f);}
@@ -497,7 +495,7 @@ struct PanelMain {
     if(old){
         NSUInteger at=[strips indexOfObject:old];
         Strip *replacement=[[Strip alloc] initWithKey:key];replacement->dest=old->dest;replacement->to=old->to;replacement->trim=old->trim;
-        [old releaseLocal];strips[at]=replacement;page=at/3;
+        [old releaseLocal];strips[at]=replacement;page=(at+(full?1:0))/3;
     }else [self ensure:key];
     notice=nil;[self sync:NO];
 }

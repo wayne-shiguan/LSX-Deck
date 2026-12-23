@@ -46,14 +46,45 @@
     assert([skinKey(skinFrom(@"amber")) isEqual:@"amber"]&&skinFrom(nil)==DeckSkin::Classic);
     [self changeSkin:[m itemWithTitle:@"琥珀橘"]];
     fprintf(stderr,"PASS skin switch, same live sender and readings, saved selection mapping.\n");
+    assert(!all->routed&&[paging.stringValue isEqual:@"1/1"]&&!ch[2].spare.hidden);
+    for(NSView *view in body.subviews)if([view isKindOfClass:NSButton.class]){
+        NSString *name=((NSButton*)view).title;
+        assert(![name isEqual:@"−"]&&![name isEqual:@"＋"]&&![name isEqual:@"＋ 通道"]);
+    }
+    auto localEvent=[&](CGFloat x,NSEventType type){
+        NSPoint point=[all convertPoint:NSMakePoint(x,20) toView:nil];
+        return [NSEvent mouseEventWithType:type location:point modifierFlags:0 timestamp:101 windowNumber:win.windowNumber context:nil eventNumber:1 clickCount:1 pressure:1.];
+    };
+    auto clickSide=[&](CGFloat x){
+        [all mouseDown:localEvent(x,NSEventTypeLeftMouseDown)];
+        [all mouseUp:localEvent(x,NSEventTypeLeftMouseUp)];
+    };
+    clickSide(78);assert(!full&&music->active);
+    clickSide(182);assert(full&&all->routed&&!music->active&&later.enabled);
+    link->wanted=@[@"*"];link->source=@"*";[self drawState];[self photo:@"switch-on.png"];
+    clickSide(182);assert(full&&all->routed);
+    [all mouseDown:localEvent(152,NSEventTypeLeftMouseDown)];
+    [all mouseDragged:localEvent(110,NSEventTypeLeftMouseDragged)];assert(full);
+    [all mouseUp:localEvent(110,NSEventTypeLeftMouseUp)];assert(!full&&!all->routed);
+    [all mouseDown:localEvent(110,NSEventTypeLeftMouseDown)];
+    [all mouseDragged:localEvent(154,NSEventTypeLeftMouseDragged)];assert(!full);
+    [all mouseUp:localEvent(154,NSEventTypeLeftMouseUp)];assert(full&&all->routed);
+    clickSide(78);assert(!full&&!all->routed);
     link=nil;
-    [self ensure:@"com.apple.Safari"];[self ensure:@"com.apple.Music"];[self drawState];[self photo:@"more.png"];
+    [self ensure:@"com.apple.Safari"];[self drawState];assert(page==0&&later.enabled);
+    [self turn:later];assert(page==1&&[paging.stringValue isEqual:@"2/2"]&&!ch[0].spare.hidden&&ch[1].spare.hidden&&ch[2].spare.hidden);
+    [self photo:@"empty-page.png"];
+    [self ensure:@"com.apple.Music"];[self drawState];[self photo:@"more.png"];
+    assert(page==1&&ch[0].spare.hidden&&!ch[1].spare.hidden&&ch[2].spare.hidden);
+    fprintf(stderr,"PASS panel button removal, whole-audio left/right click, drag both directions, fourth-channel page.\n");
     page=0;remote->input=@"standby";music->active=NO;[self drawState];[self photo:@"standby.png"];
     [self updateSpeaker];
     TestWheelEvent *event=[TestWheelEvent new];event->delta=-200;
     [out[0].fader scrollWheel:(NSEvent*)event];assert(out[0].lcd->level==275&&delay==275);
-    [self bump:out[0].plus];assert(delay==305);[self bump:out[0].plus];assert(delay==520);
-    [self bump:out[0].minus];assert(delay==305);
+    event->delta=1;
+    [out[0].fader scrollWheel:(NSEvent*)event];assert(delay==305);
+    [out[0].fader scrollWheel:(NSEvent*)event];assert(delay==520);
+    event->delta=-1;[out[0].fader scrollWheel:(NSEvent*)event];assert(delay==305);
     [ch[0].knob scrollWheel:(NSEvent*)event];assert(music->trim==99);
     [out[1].fader scrollWheel:(NSEvent*)event];assert(remote->desired==-1);
     remote->input=@"wifi";remote->busy=YES;[self updateSpeaker];

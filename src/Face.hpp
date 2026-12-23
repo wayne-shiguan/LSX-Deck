@@ -472,3 +472,83 @@ static NSImage *switchGlyph(BOOL active,BOOL pending){
     bezel(R(8,61,144,32),5);
 }
 @end
+
+
+// A two-position slide switch. Positions stay fixed when the engraved lever
+// moves. Commit only on mouse-up, so passing across the slot cannot reroute audio.
+@interface AllSoundsSwitch:NSButton {
+@public
+    BOOL routed;
+@private
+    BOOL held,moved;
+    CGFloat origin,thumb;
+}
+-(void)reflect:(BOOL)active;
+@end
+@implementation AllSoundsSwitch
+-(BOOL)isFlipped{return YES;}
+-(BOOL)acceptsFirstMouse:(NSEvent*)event{return YES;}
+-(BOOL)acceptsFirstResponder{return YES;}
+-(void)reflect:(BOOL)state{
+    routed=state;
+    self.title=state?@"全部声音 已开":@"全部声音 已关";
+    self.accessibilityLabel=self.title;
+    self.needsDisplay=YES;
+}
+-(void)commit:(BOOL)desired{
+    if(self.enabled&&desired!=routed)[self sendAction:self.action to:self.target];
+    self.needsDisplay=YES;
+}
+-(void)mouseDown:(NSEvent*)event{
+    if(!self.enabled)return;
+    [self.window makeFirstResponder:self];
+    held=YES;moved=NO;
+    origin=[self convertPoint:event.locationInWindow fromView:nil].x;
+    thumb=routed?1.:0.;self.needsDisplay=YES;
+}
+-(void)mouseDragged:(NSEvent*)event{
+    if(!held)return;
+    CGFloat x=[self convertPoint:event.locationInWindow fromView:nil].x;
+    if(fabs(x-origin)>3)moved=YES;
+    if(moved){thumb=std::clamp<CGFloat>((x-110.)/42.,0.,1.);self.needsDisplay=YES;}
+}
+-(void)mouseUp:(NSEvent*)event{
+    if(!held)return;
+    held=NO;self.needsDisplay=YES;
+    NSPoint p=[self convertPoint:event.locationInWindow fromView:nil];
+    if(!NSPointInRect(p,NSInsetRect(self.bounds,-5,-9)))return;
+    // Click a detent or its label to select it. Clicking the title toggles.
+    BOOL desired=p.x<65&&!moved?!routed:fabs(p.x-131.)<4&&!moved?!routed:p.x>=131.;
+    [self commit:desired];
+}
+-(void)keyDown:(NSEvent*)event{
+    if(event.keyCode==123||event.keyCode==124){[self commit:event.keyCode==124];return;}
+    [super keyDown:event];
+}
+-(void)drawRect:(NSRect)dirty{
+    CGFloat t=held?thumb:(routed?1.:0.);
+    BOOL lit=held?t>.5:routed;
+    typeIn(@"全部声音",R(0,0,64,41),12.5,kText,NSFontWeightBold);
+    NSRect base=R(65,3,132,35);
+    bezel(base,6);
+    fill(inset(base,2),lit?0x20534c:0x252b2c,4);
+    typeIn(@"关",R(67,0,23,41),11.5,lit?0xa7aeac:0xf6f7f0,NSFontWeightBold);
+    typeIn(@"开",R(172,0,23,41),11.5,lit?kIce:0xa7aeac,NSFontWeightBold);
+    fill(R(90,7,82,28),0x0b1011,4);edge(R(90,7,82,28),0x818788,4,.8,.6);
+    fill(R(99,18,64,5),0x383f40,2.5);
+    if(t>0)fill(R(100,19,t*55,3),kIce,1.5,.83);
+    for(int x:{99,163})dot(x,20.5,2.2,lit?kIce:0x818788,lit?.85:.45);
+    NSRect cap=R(92+round(t*42),8,36,25);
+    fill(NSOffsetRect(cap,0,1.2),0x000000,3,.8);
+    BOOL hot=lit&&isAmber();
+    grad(cap,3,hot?0xff8d61:0xd4d7d5,hot?0xb73c19:0x62696a);
+    edge(cap,0xffffff,3,.8,.66);
+    int middle=(int)NSMidX(cap);
+    for(int j=-2;j<=2;j++){
+        CGFloat x=middle+j*4.;
+        seg(x,12,x,29,0x151716,1.25,.69);
+        seg(x+1,12,x+1,29,0xffffff,.8,.62);
+    }
+    if(held||self.highlighted)fill(cap,0x111717,3,.13);
+}
+@end
