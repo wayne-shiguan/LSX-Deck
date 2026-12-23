@@ -6,26 +6,54 @@
     NSData *png=[pixels representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
     if(![png writeToFile:[@"build/" stringByAppendingString:name] atomically:YES])abort();
 }
+-(void)menuPhoto:(NSString*)name{
+    if(!menuPane)[self buildPane];[self updateSpeaker];[self indicators];
+    NSWindow *holder=[[NSWindow alloc]initWithContentRect:R(0,0,282,149) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    auto *v=holder.contentView;v.wantsLayer=YES;v.layer.backgroundColor=rgb(0xf2f2f2).CGColor;
+    NSImageView *badge=[NSImageView imageViewWithImage:switchGlyph(YES,NO)];
+    badge.frame=R(76,116,34,18);[v addSubview:badge];
+    caption(v,@"网易云已连",R(110,114,86,21),13);
+    menuPane.frameOrigin=NSMakePoint(10,7);[v addSubview:menuPane];
+    [v layoutSubtreeIfNeeded];[v displayIfNeeded];
+    auto *pixels=[v bitmapImageRepForCachingDisplayInRect:v.bounds];[v cacheDisplayInRect:v.bounds toBitmapImageRep:pixels];
+    [[pixels representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[@"build/" stringByAppendingString:name] atomically:YES];
+    [menuPane removeFromSuperview];
+}
 -(void)prove{
     [self startRemote];remote->good=YES;remote->current=34;remote->maximum=100;remote->message=nil;
     remote->lastSeen=NSDate.timeIntervalSinceReferenceDate;remote->input=@"wifi";
-    strips=[NSMutableArray new];[self ensure:cloudID];[self ensure:resolveID];volume=1;delay=305;
+    strips=[NSMutableArray new];[self ensure:cloudID];[self ensure:resolveID];systemStrip=[[Strip alloc]initWithKey:@"*"];systemStrip->name=@"整机";delay=305;
     available=@{@"test":@"显示器"};fallback=@"Mac 扬声器";
     [self buildWindow];[self drawState];[self photo:@"idle.png"];
-    [self sendVolume:84];Strip *music=[self find:cloudID];music->active=YES;
+    Strip *music=[self find:cloudID];music->active=YES;
     Strip *edit=[self find:resolveID];edit->trim=68;edit->dest=@"test";edit->to=@"显示器";
-    link=[[LSXLink alloc] initWithSource:cloudID skip:nil delay:delay gain:volume];
+    link=[[LSXLink alloc] initWithSource:cloudID skip:nil delay:delay gain:1.f];
     link->ready=YES;link->playing=YES;
+    auto channel=std::make_shared<Audio::Capture>();channel->signalFrames=1;channel->bundle=cloudID;
+    link->bank=std::make_shared<MixInputs>();link->bank->tracks.push_back(channel);
     [self drawState];[screen line:@"网易云  →  LSX II" info:@"AirPlay 2  ·  ALAC  44.1 kHz" tint:kIce];
     hint.stringValue=@"其余声音  →  Mac 扬声器";
     [bars send:{.58f,.38f} heard:{.32f,.43f}];[ch[0].vu show:.54f];
-    [self photo:@"panel.png"];
+    [self photo:@"classic.png"];[self menuPhoto:@"menuClassic.png"];
+    auto original=link;auto originVol=remote->current;
+    NSMenu *m=[self skinChoices];assert([m itemWithTitle:@"经典双色"].state==NSControlStateValueOn);
+    [self changeSkin:[m itemWithTitle:@"琥珀橘"]];assert(isAmber());
+    assert([[self skinChoices] itemWithTitle:@"琥珀橘"].state==NSControlStateValueOn);
+    [self photo:@"amber.png"];[self menuPhoto:@"menuAmber.png"];
+    [self changeSkin:[m itemWithTitle:@"经典双色"]];assert(!isAmber());
+    [self photo:@"roundtrip.png"];
+    assert(link==original&&link->ready&&link->playing&&music->active&&remote->current==originVol);
+    assert([skinKey(skinFrom(@"amber")) isEqual:@"amber"]&&skinFrom(nil)==DeckSkin::Classic);
+    [self changeSkin:[m itemWithTitle:@"琥珀橘"]];
+    fprintf(stderr,"PASS skin switch, same live sender and readings, saved selection mapping.\n");
     link=nil;
     [self ensure:@"com.apple.Safari"];[self ensure:@"com.apple.Music"];[self drawState];[self photo:@"more.png"];
     page=0;remote->input=@"standby";music->active=NO;[self drawState];[self photo:@"standby.png"];
-    [self buildPane];[self updateSpeaker];
+    [self updateSpeaker];
     TestWheelEvent *event=[TestWheelEvent new];event->delta=-200;
-    [out[0].fader scrollWheel:(NSEvent*)event];assert(out[0].lcd->level==83);
+    [out[0].fader scrollWheel:(NSEvent*)event];assert(out[0].lcd->level==275&&delay==275);
+    [self bump:out[0].plus];assert(delay==305);[self bump:out[0].plus];assert(delay==520);
+    [self bump:out[0].minus];assert(delay==305);
     [ch[0].knob scrollWheel:(NSEvent*)event];assert(music->trim==99);
     [out[1].fader scrollWheel:(NSEvent*)event];assert(remote->desired==-1);
     remote->input=@"wifi";remote->busy=YES;[self updateSpeaker];
@@ -40,8 +68,9 @@
     assert(remote->desired==-1&&out[1].lcd->level==28);
     menu=[NSMenu new];menu.autoenablesItems=NO;[self menuNeedsUpdate:menu];[self menuNeedsUpdate:menu];
     assert([menu itemWithTitle:@"打开同步监看"]!=nil);
+    assert([menu itemWithTitle:@"皮肤"].submenu.numberOfItems==2);
     assert([menu itemWithTitle:@"仅网易云音乐"]!=nil);
-    assert([menu itemAtIndex:1].view==menuPane);
+    assert([menu itemAtIndex:0].view==menuPane);
     fprintf(stderr,"PASS slider/trim/menu scroll, disabled standby, momentum, AX steps, external change, monitor menu.\n");
     fprintf(stderr,"Panel %.0fx%.0f, %lu strips, no audio, no network.\n",NSWidth(body.bounds),NSHeight(body.bounds),(unsigned long)strips.count);
 }

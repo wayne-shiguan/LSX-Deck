@@ -7,7 +7,8 @@
     LSXLink *link;
     Feed probe;
     NSTimer *ticker;
-    int tick,phase,wait;
+    int tick,phase,wait,switchStart;
+    NSMutableArray *leads;
     int delay;
     NSString *initial;
 }
@@ -77,8 +78,10 @@
             if(problem){[self finish:problem];return;}
             phase=5;wait=tick;return;
         }
-        if(![kind isEqual:@"--check-air"]){[self finish:@"无效测试"];return;}
-        link=[[LSXLink alloc] initWithSource:checkID skip:nil delay:delay gain:1.f];
+        BOOL presets=[kind isEqual:@"--check-presets"]&&delay==305;
+        if(!presets&&![kind isEqual:@"--check-air"]){[self finish:@"无效测试"];return;}
+        if(presets)leads=[NSMutableArray new];
+        link=[[LSXLink alloc] initWithSource:checkID skip:nil delay:delay gain:presets?.27f:1.f];
         __weak Verifier *weakSelf=self;
         link->completed=^{Verifier *v=weakSelf;if(v)[v finish:v->link->error];};
         if(![link launch]){[self finish:link->error];return;}
@@ -92,9 +95,20 @@
         phase=4;wait=tick;return;
     }
     if(phase==4){
+        if(leads){
+            if(!switchStart&&[self got:@"play"])switchStart=tick;
+            if(switchStart){
+                int t=tick-switchStart;
+                if(t==10)link->targetMs=520;
+                if(t==25)link->targetMs=275;
+                if(t==47)link->targetMs=305;
+                NSNumber *applied=@(link->actualMs.load());
+                if(![leads.lastObject isEqual:applied])[leads addObject:applied];
+            }
+        }
         if([self got:@"stop"]||tick-wait>215){
             auto cap=std::atomic_load(&link->feed);
-            if(cap)[self note:@"transport" obj:@{@"packets":@(link->pulls.load()),@"signalpackets":@(link->signalled.load()),@"peak":@(link->peak.load()),@"frames":@(cap->frames.load()),@"signal":@(cap->signalFrames.load()),@"holes":@(cap->q.holes.load()),@"ms":@(cap->q.backlog.load()),@"trims":@(cap->q.trims.load()),@"overruns":@(cap->q.overruns.load())}];
+            if(cap)[self note:@"transport" obj:@{@"leads":leads?:@[],@"packets":@(link->pulls.load()),@"signalpackets":@(link->signalled.load()),@"peak":@(link->peak.load()),@"frames":@(cap->frames.load()),@"signal":@(cap->signalFrames.load()),@"holes":@(cap->q.holes.load()),@"ms":@(cap->q.backlog.load()),@"trims":@(cap->q.trims.load()),@"overruns":@(cap->q.overruns.load())}];
             [link stop];phase=6;
         }
         return;

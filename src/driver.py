@@ -4,8 +4,37 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from air import Live, N, ZERO, FS, emit, state, resolve
 
+PRESETS=(275,305,520)
+
+class Lead:
+    """Adjust pull lead without renegotiating the fixed 520 ms receiver clock.
+    Shortening waits before the next live pull. Lengthening fills the extra
+    timeline with silent packets. Never play old track data a second time.
+    """
+    def __init__(self,initial,ceiling=520):
+        self.initial=self.active=self.wanted=initial
+        self.ceiling=ceiling
+        self.held=False
+        self.settled=True
+    def __call__(self,t):
+        if t<3:
+            return max(0,min(1,(t-1.8)/1.2))*(self.ceiling-self.initial)/1000
+        self.held=False
+        if self.wanted>self.active:
+            self.active=min(self.wanted,self.active+N*1000/FS)
+            self.held=True
+        else:
+            self.active=self.wanted
+        return (self.ceiling-self.active)/1000
+    def change(self,ms):
+        if ms not in PRESETS:raise ValueError("unexpected latency")
+        if ms!=self.active:
+            self.wanted=ms
+            self.settled=False
+
 class Pull:
-    def __init__(self,session,warm):
+    def __init__(self,session,warm,lead=None):
+        self.lead=lead
         self.live=session
         self.warm=warm
         self.ready=False
@@ -19,18 +48,27 @@ class Pull:
             if pos/FS<self.warm:return ZERO
             emit('ready')
             self.ready=True
-        os.write(1,b'?\n')
+        timing=self.lead
+        if timing and timing.held:return ZERO
+        if timing and not timing.settled:
+            timing.settled=True
+            emit('preset',ms=timing.active)
+        os.write(1,('?' + str(timing.active) + '\n').encode() if timing else b'?\n')
+        length=len(ZERO)+(2 if timing else 0)
         out=bytearray()
         start=time.monotonic()
-        while len(out)<len(ZERO):
+        while len(out)<length:
             if not select.select([0],[],[],.20)[0]:
                 if self.live.stop:return None
                 if time.monotonic()-start>.5:raise TimeoutError('host-unresponsive')
                 continue
-            buf=os.read(0,len(ZERO)-len(out))
+            buf=os.read(0,length-len(out))
             if not buf:return None
             out.extend(buf)
         if time.monotonic()-start>.006:self.slow+=1
+        if timing:
+            timing.change(int.from_bytes(out[:2],"big"))
+            del out[:2]
         self.count+=1
         if out!=ZERO:
             self.music+=1
@@ -67,7 +105,7 @@ async def connect_checked(first,host,ms,stop,register):
                 return a
             except asyncio.TimeoutError:pass
     return a
-async def route(host,ms):
+async def route(host,ms,steps=False):
     a=Live(host,max(ms,520))
     loop=asyncio.get_running_loop()
     stop=asyncio.Event()
@@ -85,8 +123,9 @@ async def route(host,ms):
         if a.stop or stop.is_set():return
         # Begin with a silent lead so a cold speaker can lock its playback clock.
         # Narrow the queue gradually while the source is still playing locally.
-        a.release=lambda t:max(0,min(1,(t-1.8)/1.2))*(a.ms-ms)/1000
-        pull=Pull(a,5.2 if a.before[0]=='standby' else 3.6)
+        ramp=Lead(ms,a.ms)
+        a.release=ramp
+        pull=Pull(a,5.2 if a.before[0]=='standby' else 3.6,ramp if steps else None)
         async def monitor():
             bad=0
             while not a.stop:
@@ -118,4 +157,4 @@ if __name__=='__main__':
     if not host:emit('failure',reason='no-profile');sys.exit(64)
     delay=int(sys.argv[1])
     if not 20<=delay<=1000:sys.exit(64)
-    asyncio.run(route(host,delay))
+    asyncio.run(route(host,delay,delay in PRESETS and "--steps" in sys.argv))

@@ -4,8 +4,7 @@
 #include <math.h>
 #include <cstdint>
 static const CGFloat W=466,H=474;
-static NSColor *ink(int c,CGFloat a=1){return [NSColor colorWithSRGBRed:((c>>16)&255)/255. green:((c>>8)&255)/255. blue:(c&255)/255. alpha:a];}
-static constexpr int kDark=0x252a2c,kText=0x242a2c,kSoft=0x566061,kPaper=0xf7f7f0,kIce=0x68ffcd,kGold=0xffb562,kSignal=0xea622d;
+#include "Skins.hpp"
 static inline NSRect R(CGFloat x,CGFloat y,CGFloat w,CGFloat h){return NSMakeRect(x,y,w,h);}
 static inline NSRect inset(NSRect b,CGFloat z){return NSInsetRect(b,z,z);}
 static NSBezierPath *roundbox(NSRect b,CGFloat radius){
@@ -92,7 +91,7 @@ static NSString *compactName(NSString *name){
         typeIn([NSString stringWithFormat:@"CH  %02d",page*3+i+1],R(x+7,132,70,18),10,kDark,NSFontWeightBold,NSTextAlignmentCenter,YES,.6);
     }
     engrave(267,128,1,246);engrave(360,133,.8,235);
-    typeIn(@"发送音量",R(269,131,91,21),12,kText,NSFontWeightBold);
+    typeIn(@"无线缓冲",R(269,131,91,21),12,kText,NSFontWeightBold);
     typeIn(@"音箱音量",R(362,131,89,21),12,kText,NSFontWeightBold);
     engrave(15,378,436,.9);engrave(15,426,436,.9);
 }
@@ -101,7 +100,7 @@ static NSString *compactName(NSString *name){
 @interface Display:NSView{
 @public
     int level;
-    BOOL amber,dim;
+    BOOL amber,dim,milliseconds;
 }
 -(void)show:(int)number dimmed:(BOOL)flag;
 @end
@@ -117,7 +116,7 @@ static NSString *compactName(NSString *name){
     auto shadow=[NSShadow new];shadow.shadowColor=ink(c,.55);shadow.shadowOffset=NSZeroSize;shadow.shadowBlurRadius=4;
     if(!dim)[shadow set];
     typeIn(s,R(2,1,b.size.width-21,b.size.height-3),21,dim?0x83918b:c,NSFontWeightMedium,NSTextAlignmentRight,YES);
-    typeIn(@"%",R(b.size.width-17,8,11,19),11,dim?0x83918b:c,NSFontWeightBold,NSTextAlignmentCenter,YES);
+    typeIn(milliseconds?@"ms":@"%",R(b.size.width-(milliseconds?19:17),8,milliseconds?17:11,19),milliseconds?9.5:11,dim?0x83918b:c,NSFontWeightBold,NSTextAlignmentCenter,YES);
     [NSGraphicsContext restoreGraphicsState];
 }
 @end
@@ -155,7 +154,7 @@ enum class SwitchKind {key,menu,patch,rocker,power,monitor,spare};
         typeIn(on?(power?@"I":@"ON"):(power?@"O":@"OFF"),R(labelX,0,half,h),power?14:10,on?glow:0xa7aeac,NSFontWeightBold,NSTextAlignmentCenter,YES);
         [NSGraphicsContext restoreGraphicsState];
         fill(NSOffsetRect(cap,0,1),0x000000,3,.9);
-        grad(cap,3,power?(on?0xff8d61:0xfc8957):0x8b9390,power?0xb73c19:0x4b5253);
+        grad(cap,3,(power||(isAmber()&&on))?(on?0xff8d61:0xfc8957):0x8b9390,(power||(isAmber()&&on))?0xb73c19:0x4b5253);
         edge(cap,0xffffff,3,.7,.45);
         for(int i=-1;i<=1;i++){
             CGFloat xx=NSMidX(cap)+i*3.5;
@@ -186,9 +185,11 @@ enum class SwitchKind {key,menu,patch,rocker,power,monitor,spare};
     else grad(cap,4,down?0xb2b7b4:0xf7f7f2,down?0xd4d7d5:0xc8cbc8);
     edge(cap,0xffffff,4,.65,black?.28:.65);
     if(badge){
-        [badge drawInRect:R(5,round((h-17)*.5)-.5,17,17) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:self.enabled?1:.5 respectFlipped:YES hints:nil];
+        auto iconBox=R(5,round((h-17)*.5)-.5,17,17);
+        [badge drawInRect:iconBox fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:self.enabled?1:.5 respectFlipped:YES hints:nil];
+        neutralBadge(iconBox);
     }
-    int textColor=!self.enabled?0x858b8a:on?kIce:black?0xf2f3ee:kText;
+    int textColor=!self.enabled?0x858b8a:on?(isAmber()?0x202020:kIce):black?0xf2f3ee:kText;
     typeIn(legend,R(l,down?.2:-.8,w-l-(arrow?14:3),h),kind==SwitchKind::menu&&w<88?11:12,textColor,NSFontWeightSemibold);
     if(arrow){
         seg(w-14,h/2-2,w-11,h/2+1,textColor,1.2);seg(w-11,h/2+1,w-8,h/2-2,textColor,1.2);
@@ -227,7 +228,8 @@ struct Wheel {
 @end
 @interface LevelControl:NSSlider{
 @public
-    BOOL rotary,hardware,dragging;
+    BOOL rotary,hardware,dragging,stepped;
+    double lastWheelPreset;
     Wheel wheel;
     double startValue;
     NSPoint began;
@@ -247,11 +249,19 @@ struct Wheel {
 -(void)scrollWheel:(NSEvent*)e{
     if(!self.enabled||dragging)return;
     int n=wheel.step(e.scrollingDeltaY,e.scrollingDeltaX,e.timestamp,e.hasPreciseScrollingDeltas,e.isDirectionInvertedFromDevice,e.momentumPhase!=NSEventPhaseNone,hardware,e.phase==NSEventPhaseBegan);
-    if(n)[self sendLevel:self.integerValue+n];
+    if(n&&(!stepped||!e.hasPreciseScrollingDeltas||e.timestamp-lastWheelPreset>.20||e.phase==NSEventPhaseBegan)){
+        lastWheelPreset=e.timestamp;[self sendLevel:self.integerValue+n];
+    }
 }
 -(void)mouseDown:(NSEvent*)e{
     if(!self.enabled)return;[self.window makeFirstResponder:self];
     began=[self convertPoint:e.locationInWindow fromView:nil];startValue=self.doubleValue;dragging=YES;
+    if(stepped){
+        if(e.clickCount>=2){[self sendLevel:1];dragging=NO;return;}
+        double target=2.*(1.-(began.y-16.)/(NSHeight(self.bounds)-32.));
+        if(fabs(target-startValue)>.24){[self sendLevel:target];startValue=self.doubleValue;}
+        return;
+    }
     if(e.clickCount==2&&rotary){[self sendLevel:100];dragging=NO;return;}
     if(!rotary&&!hardware){
         double span=NSHeight(self.bounds)-30;
@@ -263,6 +273,7 @@ struct Wheel {
     if(!dragging||!self.enabled)return;
     NSPoint q=[self convertPoint:e.locationInWindow fromView:nil];
     double delta=began.y-q.y+(rotary?.5*(q.x-began.x):0);
+    if(stepped){[self sendLevel:2.*(1.-(q.y-16.)/(NSHeight(self.bounds)-32.))];return;}
     [self sendLevel:startValue+delta*(rotary?.83:100./(NSHeight(self.bounds)-30))*(e.modifierFlags&NSEventModifierFlagShift?.25:1.)];
 }
 -(void)mouseUp:(NSEvent*)e{dragging=NO;}
@@ -292,12 +303,39 @@ struct Wheel {
         grad(R(x-17,y-17,34,34),17,0x535a5d,0x22282a,60);
         edge(R(x-17,y-17,34,34),0x9da39f,17,.65,.7);
         double a=(135+270*v)*M_PI/180;
-        seg(x+cos(a)*6,y+sin(a)*6,x+cos(a)*17,y+sin(a)*17,0xefeee6,2.5);
+        seg(x+cos(a)*6,y+sin(a)*6,x+cos(a)*17,y+sin(a)*17,isAmber()?kSignal:0xefeee6,2.5);
         dot(x,y,2.5,0x181d1f);
         return;
     }
-    CGFloat x=33,span=h-30,at=15+round(span*(1-v));
-    for(int i=0;i<=20;i++){
+    CGFloat x=stepped?27:33,span=h-(stepped?32:30),at=stepped?16+round(span*(1-self.doubleValue*.5)):15+round(span*(1-v));
+    if(stepped){
+        NSArray *icons=@[@"hourglass",@"headphones",@"bolt.fill"];
+        for(int j=0;j<3;j++){
+            CGFloat y=16+round(span*j*.5);BOOL active=self.integerValue==2-j;
+            fill(R(x-19,y-1,12,2),0xffffff,.7,.7);
+            fill(R(x-19,y-1.5,12,2),active?0x151715:0x6a7071,.7);
+            fill(R(x+7,y-1,10,2),0xffffff,.7,.65);
+            fill(R(x+7,y-1.5,10,2),active?0x151715:0x6a7071,.7);
+            CGFloat cx=59;
+            dot(cx,y+.5,12.3,0xffffff,.62);
+            dot(cx,y,12,active?0x23282a:0x777d7e);
+            dot(cx,y,11,active?0x171b1d:0xd8dbd8);
+            NSImage *icon=[[NSImage imageWithSystemSymbolName:icons[j] accessibilityDescription:nil] imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:13 weight:NSFontWeightBold]];
+            int tone=active?kIce:kSoft;
+            NSImageSymbolConfiguration *tint=[NSImageSymbolConfiguration configurationWithPaletteColors:@[ink(tone)]];
+            icon=[icon imageWithSymbolConfiguration:tint];
+            auto sz=icon.size;CGFloat scale=std::min(17./sz.width,16./sz.height);
+            auto place=R(cx-sz.width*scale/2,y-sz.height*scale/2,sz.width*scale,sz.height*scale);
+            [icon drawInRect:place fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1. respectFlipped:YES hints:nil];
+        }
+        for(int i=0;i<2;i++){
+            CGFloat y=16+round(span*(.25+.5*i));
+            for(int j=-1;j<=1;j++){
+                seg(x-11,y+j*4,x-7,y+j*4,kSoft,1,.52);
+                seg(x+7,y+j*4,x+11,y+j*4,kSoft,1,.52);
+            }
+        }
+    }else for(int i=0;i<=20;i++){
         CGFloat y=round(15+span*i/20.)+.5,b=i%5==0?13:(i%2==0?9:6);
         seg(x-8-b,y,x-8,y,kSoft,1,.87);
         seg(x+8,y,x+8+b,y,kSoft,1,.87);
@@ -401,5 +439,36 @@ struct Lamp {
 -(void)drawRect:(NSRect)rect{
     led(11,12,light,YES);typeIn(primary,R(23,0,223,21),12.2,light,NSFontWeightBold,NSTextAlignmentLeft);
     typeIn(secondary,R(23,18,224,18),10.5,0xbdcbc6,NSFontWeightMedium,NSTextAlignmentLeft);
+}
+@end
+
+// The status item and the menu header use the same brushed rocker as the deck.
+static NSImage *switchGlyph(BOOL active,BOOL pending){
+    auto *img=[NSImage imageWithSize:NSMakeSize(34,18) flipped:YES drawingHandler:^BOOL(NSRect b){
+        NSRect shell=R(1,1.5,32,15);
+        fill(shell,0x1c2022,5);edge(shell,0xffffff,5,.65,.52);
+        int c=pending?kGold:kIce;
+        CGFloat x=active?18:3,mid=active?10:24;
+        if(active||pending)fill(R(mid-6,3.5,12,11),c,3,.12);
+        CGFloat counts[]={3,6,10,6,4};
+        for(int i=0;i<5;i++){
+            CGFloat h=active||pending?counts[i]:2;
+            fill(R(mid-4.75+i*2,9-h*.5,1.35,h),active||pending?c:0xb5b7b5,.6);
+        }
+        grad(R(x,3,13,12),3,active?(isAmber()?0xff8d61:0xeeeeea):0xb8bcb9,active&&isAmber()?0xb73c19:0x747c7d);
+        for(int i=0;i<3;i++)seg(x+4+i*2.5,6,x+4+i*2.5,12,0x131717,.7,.6);
+        return YES;
+    }];
+    [img setTemplate:NO];return img;
+}
+@interface RackHeader:NSView
+@end
+@implementation RackHeader
+-(BOOL)isFlipped{return YES;}
+-(void)drawRect:(NSRect)dirty{
+    grad(inset(self.bounds,1),8,0xe4e5df,0xb9bdbb);
+    edge(inset(self.bounds,1),0x969f9e,8,.75);
+    bezel(R(8,7,190,42),5);engrave(9,54,244,1);
+    bezel(R(8,61,144,32),5);
 }
 @end

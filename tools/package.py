@@ -29,7 +29,7 @@ def app(root,display,name,ident,src,more):
     exe.parent.mkdir(exist_ok=True,parents=True)
     call('/usr/bin/clang++','-std=c++17','-O2','-fobjc-arc','-mmacosx-version-min=26.0','-framework','Cocoa','-framework','CoreAudio','-framework','AVFoundation',src,'-o',exe)
     meta=dict(CFBundleDisplayName=display,CFBundleName=display,CFBundleExecutable=name,CFBundleIdentifier=ident,CFBundleVersion='1',CFBundleShortVersionString='1.0',CFBundlePackageType='APPL',LSMinimumSystemVersion='26.0',LSUIElement=True,NSHighResolutionCapable=True,NSPrincipalClass='NSApplication',**more)
-    if name=='LSXDeck':meta.update(CFBundleVersion='20',CFBundleShortVersionString='2.0')
+    if name=='LSXDeck':meta.update(CFBundleVersion='22',CFBundleShortVersionString='2.2')
     (con/'Info.plist').write_bytes(plistlib.dumps(meta))
 app(marker,'LSX Marker','LSXMarker','io.github.lsxdeck.LSXMarker','checks/Source.mm',{})
 sign(marker)

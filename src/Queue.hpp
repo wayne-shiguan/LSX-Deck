@@ -12,7 +12,7 @@
 // Cache lines are separate, and release/acquire protects the actual sample slots.
 struct Pair { float l,r; };
 struct LiveQueue {
-    static constexpr int CAP=32768, K=96, phases=1024, H=K/2;
+    static constexpr int CAP=65536, K=96, phases=1024, H=K/2;
     alignas(64) std::atomic<int64_t> front{0};
     alignas(64) std::atomic<int64_t> rear{0};
     alignas(64) std::array<Pair,CAP> data{};

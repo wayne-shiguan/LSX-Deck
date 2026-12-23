@@ -34,7 +34,8 @@ static NSString *reasonTitle(NSString *code){
     Feed feed;
     Bank bank;
     Mixer mixer;
-    Bridge bridge;
+    Bridge bridge,forecast;
+    std::atomic<int> targetMs,actualMs;
     NSArray<NSString*> *wanted,*excluded,*openedExclusions;
     NSDictionary<NSString*,NSNumber*> *levels;
     BOOL playing;
@@ -63,7 +64,7 @@ static NSString *reasonTitle(NSString *code){
 @implementation LSXLink
 -(instancetype)initWithSource:(NSString*)sel skip:(NSString*)other delay:(NSInteger)delay gain:(float)gain {
     if((self=[super init])){
-        source=sel;exclude=other;ms=delay;volume=gain;mixer.master=gain;
+        source=sel;exclude=other;ms=delay;targetMs=(int)ms;actualMs=(int)ms;volume=gain;mixer.master=gain;
         wanted=@[sel];excluded=other?@[other]:@[];levels=@{};
         status=@"正在连接音箱…";
         interrupt=false;pulls=0;signalled=0;peak=0;
@@ -128,6 +129,7 @@ static NSString *reasonTitle(NSString *code){
     else if([kind isEqual:@"retry"])status=[NSString stringWithFormat:@"正在重连 · 第 %@ 次",e[@"attempt"]];
     else if([kind isEqual:@"connected"]){playing=YES;status=@"正在同步…";}
     else if([kind isEqual:@"ready"]){[self configure:wanted skip:excluded levels:levels force:YES];return;}
+    else if([kind isEqual:@"preset"]){return;}
     else if([kind isEqual:@"traffic"]){stats=e;return;}
     else if([kind isEqual:@"play-state"]){playing=[e[@"playing"] boolValue];return;}
     else if([kind isEqual:@"lost"]||[kind isEqual:@"failure"]){error=reasonTitle(e[@"reason"]?:@"connection-lost");[self stop];return;}
@@ -139,7 +141,8 @@ static NSString *reasonTitle(NSString *code){
     NSString *sender=[res stringByAppendingPathComponent:@"driver.py"];
     if(![NSFileManager.defaultManager isExecutableFileAtPath:python]){error=@"无线组件缺失";return NO;}
     child=[NSTask new];child.executableURL=[NSURL fileURLWithPath:python];
-    child.arguments=@[@"-I",@"-B",@"-u",sender,[@(ms) stringValue]];
+    BOOL steps=ms==275||ms==305||ms==520;
+    child.arguments=steps?@[@"-I",@"-B",@"-u",sender,[@(ms) stringValue],@"--steps"]:@[@"-I",@"-B",@"-u",sender,[@(ms) stringValue]];
     child.currentDirectoryURL=[NSURL fileURLWithPath:res];
     child.environment=@{@"HOME":NSHomeDirectory(),@"PATH":@"/usr/bin:/bin", @"LANG":@"en_US.UTF-8",@"TMPDIR":NSTemporaryDirectory()};
     NSPipe *up=[NSPipe pipe],*down=[NSPipe pipe];
@@ -158,28 +161,44 @@ static NSString *reasonTitle(NSString *code){
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE,0),^{
         @autoreleasepool {
             FILE *stream=fdopen(inp,"r");
-            char line[4096];uint16_t buffer[352*2];
+            char line[4096];uint16_t wire[352*2+1];uint16_t *buffer=wire+1;
+            int applied=(int)self->ms;
             while(stream&&fgets(line,sizeof(line),stream)){
                 if(line[0]=='?'){
                     if(self->interrupt.load()||outp<0){break;}
+                    int current=steps?atoi(line+1):applied;
+                    if(steps&&current!=275&&current!=305&&current!=520)break;
+                    int desired=steps?self->targetMs.load():current;
+                    wire[0]=htons((uint16_t)desired);
                     Bank positions=std::atomic_load(&self->bank);
+                    if(applied!=current){
+                        // A later pull has several extra packets in the input queues.
+                        // Start at today's live edge. Reset only consumer-owned state.
+                        if(positions)for(auto &input:positions->tracks){
+                            input->q.started=false;input->q.errorAvg=0;
+                        }
+                        applied=current;self->actualMs.store(current);
+                    }
                     StereoReadout lr;
                     if(positions){
-                        lr=self->mixer.packet(positions,buffer);
+                        lr=self->mixer.packet(positions,buffer,desired!=current);
                         int level=(int)std::lround(std::max(lr.l,lr.r)*10000);
                         if(level>0)self->signalled++;
                         int before=self->peak.load();
                         if(level>before)self->peak=level;
-                    }else memset(buffer,0,sizeof(buffer));
-                    ssize_t sent=0;
-                    while(sent<sizeof(buffer)){
-                        auto n=write(outp,((char*)buffer)+sent,sizeof(buffer)-sent);
+                    }else memset(buffer,0,352*4);
+                    size_t length=352*4+(steps?2:0);
+                    char *start=(char*)(steps?wire:buffer);
+                    size_t sent=0;
+                    while(sent<length){
+                        auto n=write(outp,start+sent,length-sent);
                         if(n<0&&errno==EINTR)continue;
                         if(n<=0)break;
                         sent+=n;
                     }
-                    if(sent!=sizeof(buffer))break;
-                    self->bridge.push(lr);self->pulls++;
+                    if(sent!=length)break;
+                    uint32_t t=deckTime();self->bridge.push(lr,t);
+                    self->forecast.push(lr,t+current+34);self->pulls++;
                     continue;
                 }
                 @autoreleasepool {

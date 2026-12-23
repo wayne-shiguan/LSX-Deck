@@ -7,10 +7,11 @@ static NSTextField *caption(NSView*parent,NSString *txt,CGFloat size,NSFontWeigh
     [parent addSubview:v];return v;
 }
 static NSColor *white(CGFloat a){return [NSColor colorWithWhite:1 alpha:a];}
+static int leadFor(int ms){return ms==275?340:(ms==520?582:367);}
 static int useLead(){
     auto *s=[NSUserDefaults.standardUserDefaults persistentDomainForName:@"io.github.lsxdeck.LSXDeck"];
     int ms=[s[@"lead-v1"] intValue];
-    return ms==275?340:(ms==520?582:367);
+    return leadFor(ms);
 }
 @interface Demo : NSView
 @end
@@ -33,7 +34,7 @@ static int useLead(){
     Canvas *canvas;
     FrameFeed *feed;
     SCContentSharingPicker* picker;
-    int ms;BOOL theater,testing,done,choosing;
+    int ms;BOOL theater,testing,done,choosing,following;
     double latest,lastTiming;
     int lateDrops;
     id<MTLTexture> lastTexture;
@@ -73,6 +74,8 @@ static int useLead(){
 -(void)windowDidResize:(NSNotification*)n{[self arrange];}
 -(void)windowDidChangeBackingProperties:(NSNotification*)n{[self arrange];}
 -(void)update{
+    adopt.title=following?@"✓ 跟随 LSX Deck":@"跟随 LSX Deck 档位";
+    adopt.toolTip=following?@"切换调音台缓冲时自动更新，手动调整后暂停跟随":@"按调音台当前档位重置画面补偿并恢复自动跟随";
     halt.enabled=feed!=nil;pick.enabled=!choosing&&feed==nil;
     reset.enabled=feed&&(!NSEqualRects(canvas->crop,NSMakeRect(0,0,1,1)));
     osc.enabled=feed!=nil;
@@ -84,6 +87,9 @@ static int useLead(){
     else summary.stringValue=testing?@"合成图案自检":(lastTexture?@"监看中  ·  仅图像":@"等待首帧…");
 }
 -(void)adjust:(NSInteger)next{
+    following=NO;[self applyDelay:next];
+}
+-(void)applyDelay:(NSInteger)next{
     ms=(int)std::clamp<NSInteger>(next,0,650);
     if(feed)feed->delay=ms;
     [self update];
@@ -91,7 +97,23 @@ static int useLead(){
 -(void)adjustDrag:(id)s{[self adjust:fader.integerValue];}
 -(void)less:(id)s{[self adjust:ms-10];}
 -(void)more:(id)s{[self adjust:ms+10];}
--(void)adopt:(id)s{[self adjust:useLead()];}
+-(void)adopt:(id)s{following=YES;[self applyDelay:useLead()];}
+-(void)deckDidChange:(NSNotification*)note{
+    if(testing||done||![note.object isKindOfClass:NSString.class])return;
+    NSString *payload=note.object;
+    if([note.name isEqual:@"io.github.lsxdeck.LSXDeck.skin"]){
+        if(![payload isEqual:@"amber"]&&![payload isEqual:@"classic"])return;
+        deckSkin=skinFrom(payload);[self appearanceForDeck];
+    }else if(following&&[@[@"275",@"305",@"520"] containsObject:payload]){
+        [self applyDelay:leadFor(payload.intValue)];
+    }
+}
+-(void)appearanceForDeck{
+    mark.contentTintColor=mint();summary.textColor=mint();value.textColor=mint();
+    fader.trackFillColor=mint();pick.bezelColor=isAmber()?rgb(0xc76600):[NSColor colorWithSRGBRed:.02 green:.43 blue:.35 alpha:1];
+    if(canvas&&canvas->box){canvas->box.strokeColor=mint().CGColor;canvas->box.fillColor=[mint() colorWithAlphaComponent:.16].CGColor;}
+    window.backgroundColor=isAmber()?white(.12):[NSColor colorWithSRGBRed:.102 green:.122 blue:.13 alpha:1];
+}
 -(void)reset:(id)s{
     canvas->crop=NSMakeRect(0,0,1,1);[self arrange];[self update];
 }
@@ -196,7 +218,8 @@ static int useLead(){
 }
 -(void)applicationDidFinishLaunching:(NSNotification*)n{
     NSArray<NSString*>* args=NSProcessInfo.processInfo.arguments;
-    ms=useLead();
+    following=YES;ms=useLead();
+    deckSkin=skinFrom([[NSUserDefaults.standardUserDefaults persistentDomainForName:@"io.github.lsxdeck.LSXDeck"] objectForKey:@"skin-v1"]);
     if(args.count==4&&[args[1] isEqual:@"--selftest"]){
         if([args[2] rangeOfString:@"^[a-f0-9]{32}$" options:NSRegularExpressionSearch].length!=32)exit(64);
         testFolder=[@"/private/tmp/lsxmonitor-" stringByAppendingString:args[2]];
@@ -253,7 +276,10 @@ static int useLead(){
     window.delegate=self;[window center];if(!testing)[window setFrameAutosaveName:@"LSXSyncMain"];
     [window makeKeyAndOrderFront:nil];[NSApp activateIgnoringOtherApps:YES];[self arrange];[self update];
     if(failure){[self fail:failure];pick.enabled=NO;return;}
+    [self appearanceForDeck];
     if(testing){[self selfTest];return;}
+    for(NSString *note in @[@"io.github.lsxdeck.LSXDeck.lead",@"io.github.lsxdeck.LSXDeck.skin"])
+        [NSDistributedNotificationCenter.defaultCenter addObserver:self selector:@selector(deckDidChange:) name:note object:nil suspensionBehavior:NSNotificationSuspensionBehaviorDeliverImmediately];
     picker=SCContentSharingPicker.sharedPicker;
     auto config=[SCContentSharingPickerConfiguration new];config.allowedPickerModes=SCContentSharingPickerModeSingleWindow;
     config.allowsChangingSelectedContent=NO;config.excludedBundleIDs=@[NSBundle.mainBundle.bundleIdentifier];config.excludedWindowIDs=@[@(window.windowNumber)];
@@ -262,7 +288,7 @@ static int useLead(){
 }
 -(void)windowWillClose:(NSNotification*)n{[self stop:nil];[NSApp terminate:nil];}
 -(void)applicationWillTerminate:(NSNotification*)n{
-    done=YES;
+    done=YES;[NSDistributedNotificationCenter.defaultCenter removeObserver:self];
     if(picker){[picker removeObserver:self];picker.active=NO;}
     if(sleepToken)[NSWorkspace.sharedWorkspace.notificationCenter removeObserver:sleepToken];
     if(keyMonitor)[NSEvent removeMonitor:keyMonitor];[feed stop];

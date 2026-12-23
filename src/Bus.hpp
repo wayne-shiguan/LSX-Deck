@@ -47,7 +47,7 @@ struct Mixer {
     float previous=0.f,ceiling=1.f;
     // The sole consumer is the AirPlay pull thread. Mixing uses a common stereo
     // limiter on peaks only. One quiet app never causes another one's level to double.
-    StereoReadout packet(const Bank &active,uint16_t *dst){
+    StereoReadout packet(const Bank &active,uint16_t *dst,bool fadeOut=false){
         Pair mix[352]{},track[352];
         for(auto &feed:active->tracks){
             if(!feed->q.pull(track,352))continue;
@@ -55,7 +55,7 @@ struct Mixer {
                 mix[i].l+=track[i].l;mix[i].r+=track[i].r;
             }
         }
-        float next=std::clamp(master.load(),0.f,1.f);
+        float next=fadeOut?0.f:std::clamp(master.load(),0.f,1.f);
         StereoReadout pk;
         for(int i=0;i<352;i++){
             float gain=previous+(next-previous)*float(i+1)/352;

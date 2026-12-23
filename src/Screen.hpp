@@ -9,11 +9,12 @@
 #include <algorithm>
 #include <cmath>
 #include <unistd.h>
+#include "Skins.hpp"
 
 static void withoutAnimations(void(^work)(void)){
     [CATransaction begin];[CATransaction setDisableActions:YES];work();[CATransaction commit];
 }
-static NSColor *mint(){return [NSColor colorWithSRGBRed:.33 green:.89 blue:.73 alpha:1];}
+static NSColor *mint(){return isAmber()?ink(kGold):[NSColor colorWithSRGBRed:.33 green:.89 blue:.73 alpha:1];}
 static const char *renderProgram=R"MSL(
 #include <metal_stdlib>
 using namespace metal;

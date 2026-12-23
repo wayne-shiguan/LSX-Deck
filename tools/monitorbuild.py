@@ -9,7 +9,7 @@ exe.parent.mkdir(exist_ok=True,parents=True);res.mkdir(exist_ok=True,parents=Tru
 def run(*args):subprocess.run(args,check=True)
 frameworks='Cocoa QuartzCore Metal CoreVideo AVFoundation CoreMedia ScreenCaptureKit'.split()
 run('/usr/bin/clang++','-std=c++17','-mmacosx-version-min=26.0','-fobjc-arc','-O2',*sum((['-framework',f] for f in frameworks),[]),root/'src/Monitor.mm','-o',exe)
-meta=dict(CFBundleName="LSX Monitor",CFBundleDisplayName="LSX 同步监看",CFBundleExecutable="LSXMonitor",CFBundleIconFile='Monitor.icns',CFBundleIdentifier="io.github.lsxdeck.LSXMonitor",NSHighResolutionCapable=True,NSPrincipalClass='NSApplication',NSApplicationSupportsSecureRestorableState=False,CFBundlePackageType='APPL',CFBundleShortVersionString="1.0",CFBundleVersion="1",LSMinimumSystemVersion='26.0',NSScreenCaptureUsageDescription="只在本机延后显示你选择的单个窗口，让连续回看的画面和音箱对齐。没有录制或网络输出。")
+meta=dict(CFBundleName="LSX Monitor",CFBundleDisplayName="LSX 同步监看",CFBundleExecutable="LSXMonitor",CFBundleIconFile='Monitor.icns',CFBundleIdentifier="io.github.lsxdeck.LSXMonitor",NSHighResolutionCapable=True,NSPrincipalClass='NSApplication',NSApplicationSupportsSecureRestorableState=False,CFBundlePackageType='APPL',CFBundleShortVersionString="1.1",CFBundleVersion="11",LSMinimumSystemVersion='26.0',NSScreenCaptureUsageDescription="只在本机延后显示你选择的单个窗口，让连续回看的画面和音箱对齐。没有录制或网络输出。")
 (app/'Contents/Info.plist').write_bytes(plistlib.dumps(meta))
 if not (res/'Monitor.icns').exists():
     icons=stage/'Monitor.iconset';icons.mkdir(exist_ok=True)
