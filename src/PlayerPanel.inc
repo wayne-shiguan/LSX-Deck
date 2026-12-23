@@ -17,22 +17,97 @@
     }
     return found;
 }
+// A compact, optional second status item. Keep the song and its menu
+// independently reachable even if macOS has very little menu bar space.
+-(void)buildBarKeys{
+    if(barHost)return;
+    barHost=[[NSView alloc] initWithFrame:R(0,0,126,24)];
+    barHost.autoresizingMask=NSViewHeightSizable;
+    const CGFloat x[]={0,24,48,76,102};
+    for(int i=0;i<Transport::keyCount;i++){
+        auto *b=[[PlayerButton alloc] initWithFrame:R(x[i],0,24,24)];
+        b.title=@"";b.bordered=NO;b.buttonType=NSButtonTypeMomentaryChange;
+        b.imagePosition=NSImageOnly;b.imageScaling=NSImageScaleProportionallyDown;
+        b.autoresizingMask=NSViewHeightSizable;b.tag=i;b.target=self;b.action=@selector(transport:);
+        b.enabled=NO;barTape[i]=b;[barHost addSubview:b];
+    }
+}
+-(void)refreshBarKeys{
+    BOOL show=keysInBar&&transportSource!=Transport::None;
+#ifndef MIXER_PROOF
+    if(!show&&keyItem){
+        [barHost removeFromSuperview];[NSStatusBar.systemStatusBar removeStatusItem:keyItem];keyItem=nil;
+    }
+#endif
+    if(!show)return;
+    [self buildBarKeys];
+#ifndef MIXER_PROOF
+    if(!keyItem){
+        keyItem=[NSStatusBar.systemStatusBar statusItemWithLength:NSWidth(barHost.bounds)];
+        NSStatusBarButton *holder=keyItem.button;
+        holder.title=@"";holder.accessibilityElement=NO;
+        holder.imagePosition=NSImageOnly;
+        // Give the empty parent button the normal menu icon height.
+        holder.image=[[NSImage alloc] initWithSize:NSMakeSize(1,NSStatusBar.systemStatusBar.thickness)];
+        barHost.frame=R(0,0,126,NSHeight(holder.bounds)?:24);
+        [holder addSubview:barHost];
+    }
+#endif
+    using namespace Transport;
+    for(int i=0;i<keyCount;i++){
+        NSButton *b=barTape[i];TapeKey *key=tape[i];
+        if(![b.accessibilityLabel isEqual:key.accessibilityLabel]||!b.image){
+            NSString *pic=i==Previous?@"backward.end.fill":i==Next?@"forward.end.fill":
+                i==Toggle?(key->playing?@"pause.fill":@"play.fill"):i==Love?(key->liked?@"heart.fill":@"heart"):@"trash";
+            auto *config=[NSImageSymbolConfiguration configurationWithPointSize:i==Toggle?13:12 weight:NSFontWeightSemibold];
+            b.image=[symbol(pic) imageWithSymbolConfiguration:config];b.accessibilityLabel=key.accessibilityLabel;
+        }
+        b.enabled=key.enabled;
+        if(![b.toolTip isEqual:key.toolTip])b.toolTip=key.toolTip;
+    }
+}
+-(void)toggleBarKeys:(id)sender{
+    keysInBar=!keysInBar;
+#ifndef MIXER_PROOF
+    [NSUserDefaults.standardUserDefaults setBool:keysInBar forKey:@"show-keys-v1"];
+#endif
+    [self refreshBarKeys];[self nowPlaying];
+}
 -(void)displayPlayer:(const Transport::Snapshot&)snapshot{
     using namespace Transport;
     transportInfo=snapshot;
     bool several=playerRoutes.candidates==(Cloud|Apple);
     bool live=transportSource!=None;
     NSString *name=live?label(transportSource):(several?@"选择播放器":@"播放控制");
-    NSString *title=several?[name stringByAppendingString:@"  ▾"]:name;
+    // Metadata can supply a title but never enables a transport or rating.
+    NSString *track=live?((transportSource==Apple?Song::clean(snapshot.title):nil)?:streamedSong.title):nil;
+    BOOL renamed=trackName!=track&&![trackName isEqual:track];
+    if(renamed){
+        trackName=[track copy];
+        statusCaption=Song::fit(trackName,[NSFont menuBarFontOfSize:0],126);
+    }
+    NSString *pick=several?[name stringByAppendingString:@"  ▾"]:name;
+    NSString *title=trackName?:pick;
+    if(several&&trackName.length){
+        auto *font=[NSFont systemFontOfSize:10.5 weight:NSFontWeightSemibold];
+        title=[Song::fit(trackName,font,78) stringByAppendingString:@"  ▾"];
+    }
     if(![playerTitle.title isEqual:title])playerTitle.title=title;
-    playerTitle.toolTip=several?@"多路同时播放时，点此选择要控制的应用":@"自动跟随实际送到音箱的音乐播放器";
-    playerTitle.accessibilityLabel=title;
-    allowPlayer.hidden=!live||snapshot.access||tapeBusy;
-    allowPlayer.toolTip=transportSource==Apple?@"仅请求自动化控制本机「音乐」App":@"允许 LSX Deck 读取和操作网易云的「控制」菜单";
-    playerState.hidden=!allowPlayer.hidden;
-    BOOL playing=snapshot.state==1;
+    if(menuPlayerTitle&&![menuPlayerTitle.title isEqual:pick])menuPlayerTitle.title=pick;
+    NSString *tip=several?@"多路同时播放时，点此选择要控制的应用":@"自动跟随实际送到音箱的音乐播放器";
+    NSString *detail=trackName.length?[NSString stringWithFormat:@"%@ · %@",trackName,name]:name;
+    playerTitle.toolTip=menuPlayerTitle.toolTip=[NSString stringWithFormat:@"%@\n%@",detail,tip];
+    playerTitle.accessibilityLabel=detail;menuPlayerTitle.accessibilityLabel=pick;
+    allowPlayer.hidden=menuAllow.hidden=!live||snapshot.access||tapeBusy;
+    allowPlayer.toolTip=menuAllow.toolTip=transportSource==Apple?@"仅请求自动化控制本机「音乐」App":@"允许 LSX Deck 读取和操作网易云的「控制」菜单";
+    playerState.hidden=menuPlayerState.hidden=!allowPlayer.hidden;
+    int state=snapshot.state>=0?snapshot.state:streamedSong.active;
+    BOOL playing=state==1;
     NSString *status=tapeBusy?@"处理中…":!live?(several?@"多路音源":@"等待音源"):
-        snapshot.state<0?@"等待曲目":playing?@"播放中":@"已暂停";
+        state<0?@"等待曲目":playing?@"播放中":@"已暂停";
+    if(menuPlayerState&&![menuPlayerState.stringValue isEqual:status])menuPlayerState.stringValue=status;
+    if(trackName.length&&!tapeBusy)
+        status=[NSString stringWithFormat:@"%@ · %@",transportSource==Cloud?@"网易云":@"音乐",status];
     if(![playerState.stringValue isEqual:status])playerState.stringValue=status;
     NSString *reason=!live?(several?@"请点左侧播放器名称选择一路":@"请先将网易云音乐或 Apple Music 送到音箱"):
         !snapshot.access?@"可点「允许控制」，不影响音频分流":nil;
@@ -49,7 +124,10 @@
             if(a==Love)tip=snapshot.liked==1?@"已经收藏，不会取消":can?@"只收藏当前歌曲，不切歌":@"无法确认这首歌的收藏状态";
         }
         [tape[i] player:name active:playing liked:snapshot.liked==1 enabled:can hint:tip];
+        [menuTape[i] player:name active:playing liked:snapshot.liked==1 enabled:can hint:tip];
     }
+    [self refreshBarKeys];
+    if(renamed)[self indicators];
 }
 -(void)feedback:(NSString*)s{
     tapeMessage=s;tapeMessageUntil=NSDate.timeIntervalSinceReferenceDate+5;
@@ -63,6 +141,11 @@
 -(void)choosePlayer:(NSButton*)sender{
     using namespace Transport;
     if(tapeBusy)return;
+    if(sender==menuPlayerTitle&&menuOpen){
+        [menu cancelTracking];
+        dispatch_async(dispatch_get_main_queue(),^{[self show:nil];[self choosePlayer:self->playerTitle];});
+        return;
+    }
     auto availableNow=[self routedPlayers];
     if(availableNow.candidates!=(Cloud|Apple)){
         [self feedback:@"自动跟随音箱正在播放的应用"];return;
@@ -83,6 +166,7 @@
 #ifndef MIXER_PROOF
     using namespace Transport;
     if(tapeBusy||!transportSource)return;
+    if(menuOpen&&sender==menuAllow)[menu cancelTracking];
     auto source=transportSource;
     NSRunningApplication *app=player(source);
     if(![self stillTarget:source app:app session:link]){[self nowPlaying];return;}
@@ -97,6 +181,23 @@
         });
     });
 #endif
+}
+-(void)receiveSong:(const Song::Value&)value{
+    if(quitting||!transportSource)return;
+    BOOL moved=!streamedSong.matches(value);
+    if(!moved&&streamedSong.active==value.active)return;
+    streamedSong=value;
+    auto current=transportInfo;
+    if(moved){
+        ++trackGeneration;
+        // A new title must not inherit the previous song's rating or ID.
+        current.title=nil;current.identity=nil;
+        current.liked=current.negative=-1;current.heart=current.reject=false;
+        nextHiddenRead=0;
+    }
+    if(value.active>=0)current.state=value.active;
+    [self displayPlayer:current];
+    [self nowPlaying];
 }
 -(void)nowPlaying{
 #ifndef MIXER_PROOF
@@ -115,14 +216,26 @@
     if(!app)source=None;
     if(sessionChanged||source!=transportSource||sourcePID!=app.processIdentifier){
         ++playerGeneration;representedLink=link;transportSource=source;sourcePID=app.processIdentifier;
-        tapeMessage=nil;
+        tapeMessage=nil;[songReader stop];streamedSong=Song::Value{};++trackGeneration;nextHiddenRead=0;
         Snapshot pending;pending.access=source!=None;
         [self displayPlayer:pending];
     }
     if(!source){[self displayPlayer:Snapshot{}];return;}
-    if(tapeBusy||readingPlayer||!win.visible||win.miniaturized)return;
+    if(!songReader){
+        songReader=[SongReader new];__weak Deck *weak=self;
+        songReader->changed=^(Song::Value value){[weak receiveSong:value];};
+    }
+    [songReader watch:source process:sourcePID];
+    if(tapeBusy||readingPlayer)return;
+    BOOL visible=(win.visible&&!win.miniaturized)||menuOpen;
+    if(!visible){
+        double now=NSProcessInfo.processInfo.systemUptime;
+        if(!keysInBar&&source!=Apple)return;
+        if(now<nextHiddenRead)return;
+        nextHiddenRead=now+(keysInBar?1.5:4.);
+    }
     readingPlayer=YES;
-    NSUInteger gen=playerGeneration;
+    NSUInteger gen=playerGeneration,song=trackGeneration;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
         @autoreleasepool{
             Snapshot info;
@@ -131,7 +244,9 @@
             dispatch_async(dispatch_get_main_queue(),^{
                 self->readingPlayer=NO;
                 if(self->quitting||self->tapeBusy||app.terminated)return;
-                if(gen!=self->playerGeneration){[self nowPlaying];return;}
+                if(gen!=self->playerGeneration||song!=self->trackGeneration){
+                    self->nextHiddenRead=0;[self nowPlaying];return;
+                }
                 if(info.access&&self->tapeMessage&&[self->tapeMessage containsString:@"允许"])self->tapeMessage=nil;
                 [self displayPlayer:info];
             });
@@ -139,8 +254,10 @@
     });
 #endif
 }
--(void)transport:(TapeKey*)key{
-#ifndef MIXER_PROOF
+-(void)transport:(NSButton*)key{
+#ifdef MIXER_PROOF
+    capturedKey=key.tag;
+#else
     using namespace Transport;
     if(quitting||tapeBusy||!key.enabled||key.tag<0||key.tag>=keyCount)return;
     unsigned source=transportSource;
@@ -155,14 +272,15 @@
         if(now-lastRating<1.0)return;
         lastRating=now;
     }
-    tapeBusy=YES;NSUInteger gen=++playerGeneration;
+    tapeBusy=YES;NSUInteger gen=++playerGeneration,song=trackGeneration;
     [self feedback:nil];[self displayPlayer:displayed];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
         @autoreleasepool{
             Guard guard=[=]()->bool{
                 __block BOOL ok=NO;
                 dispatch_sync(dispatch_get_main_queue(),^{
-                    ok=gen==self->playerGeneration&&[self stillTarget:source app:app session:session];
+                    ok=gen==self->playerGeneration&&(playbackKey(action)||song==self->trackGeneration)&&
+                        [self stillTarget:source app:app session:session];
                 });
                 return ok;
             };
@@ -171,7 +289,8 @@
             dispatch_async(dispatch_get_main_queue(),^{
                 self->tapeBusy=NO;
                 if(self->quitting)return;
-                if(gen==self->playerGeneration&&[self stillTarget:source app:app session:session]){
+                self->nextHiddenRead=0;
+                if(gen==self->playerGeneration&&song==self->trackGeneration&&[self stillTarget:source app:app session:session]){
                     [self displayPlayer:info];
                     if(message)[self feedback:message];
                 }

@@ -31,7 +31,8 @@ struct Snapshot {
     int state=-1;         // 0 paused, 1 playing, -1 not known
     int liked=-1, negative=-1;
     bool access=false, toggle=false, heart=false, reject=false, previous=false, next=false, combined=false;
-    NSData *identity=nil; // opaque Music object ID, memory only, never a song title
+    NSData *identity=nil; // opaque Music object ID, memory only
+    NSString *title=nil;  // for display only, never used to target a command
     bool available(Action a)const{
         if(!access)return false;
         switch(a){

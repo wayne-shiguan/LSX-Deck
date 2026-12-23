@@ -29,16 +29,18 @@
 }
 -(void)menuPhoto:(NSString*)name{
     if(!menuPane)[self buildPane];[self updateSpeaker];[self indicators];
-    NSWindow *holder=[[NSWindow alloc]initWithContentRect:R(0,0,282,149) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    NSWindow *holder=[[NSWindow alloc]initWithContentRect:R(0,0,282,218) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    holder.appearance=[NSAppearance appearanceNamed:NSAppearanceNameAqua];
     auto *v=holder.contentView;v.wantsLayer=YES;v.layer.backgroundColor=rgb(0xf2f2f2).CGColor;
     NSImageView *badge=[NSImageView imageViewWithImage:switchGlyph(YES,NO)];
-    badge.frame=R(76,116,34,18);[v addSubview:badge];
-    caption(v,@"网易云已连",R(110,114,86,21),13);
+    badge.frame=R(155,185,34,18);[v addSubview:badge];
+    caption(v,statusCaption?:@"LSX",R(188,183,74,21),13);
+    barHost.frame=R(13,182,126,24);[v addSubview:barHost];
     menuPane.frameOrigin=NSMakePoint(10,7);[v addSubview:menuPane];
     [v layoutSubtreeIfNeeded];[v displayIfNeeded];
     auto *pixels=[v bitmapImageRepForCachingDisplayInRect:v.bounds];[v cacheDisplayInRect:v.bounds toBitmapImageRep:pixels];
     [[self previewPNG:pixels] writeToFile:[@"build/" stringByAppendingString:name] atomically:YES];
-    [menuPane removeFromSuperview];
+    [menuPane removeFromSuperview];[barHost removeFromSuperview];
 }
 -(void)prove{
     [self startRemote];remote->good=YES;remote->current=34;remote->maximum=100;remote->message=nil;
@@ -58,7 +60,9 @@
     assert(MusicClient::property('pTrk').descriptorType==typeObjectSpecifier);
     auto cmd=MusicClient::property('pLov',MusicClient::property('pTrk'));
     assert(cmd&&cmd.descriptorType==typeObjectSpecifier);
+    keysInBar=YES;
     Snapshot cloud;cloud.access=true;transportSource=Cloud;playerRoutes.candidates=Cloud;
+    Song::Value theme{@"落日航线",@"a",1};[self receiveSong:theme];
     observe(cloud,command(@"暂停"),true,false);
     observe(cloud,command(@"喜欢歌曲"),true,false);
     observe(cloud,command(@"下一个"),true,false);
@@ -90,22 +94,67 @@
     hint.stringValue=@"其余声音  →  Mac 扬声器";
     [bars send:{.58f,.38f} heard:{.32f,.43f}];[ch[0].vu show:.54f];
     [self photo:@"classic.png"];[self menuPhoto:@"menuClassic.png"];
+    assert([trackName isEqual:theme.title]&&[playerTitle.title isEqual:theme.title]);
+    assert([statusCaption isEqual:trackName]&&[menuScreen->primary isEqual:trackName]);
+    assert([playerState.stringValue containsString:@"网易云"]&&[menuPlayerState.stringValue isEqual:@"播放中"]);
+    for(NSView *v in menuPane.subviews)if(!v.hidden){
+        assert(NSContainsRect(menuPane.bounds,v.frame));
+        for(NSView *u in menuPane.subviews)if(u!=v&&!u.hidden)assert(!NSIntersectsRect(u.frame,v.frame));
+    }
+    assert(NSMidX(menuTape[Toggle].frame)==NSMidX(menuPlayerTitle.frame));
+    assert(NSMidX(menuTape[Previous].frame)==NSMidX(menuTape[Love].frame));
+    assert(NSMidX(menuTape[Next].frame)==NSMidX(menuTape[Reject].frame));
+    auto checkMirrors=[&](){
+        for(int i=0;i<keyCount;i++){
+            assert(barTape[i].image&&NSContainsRect(barHost.bounds,barTape[i].frame));
+            for(int j=i+1;j<keyCount;j++)assert(!NSIntersectsRect(barTape[i].frame,barTape[j].frame));
+            for(NSButton *b in @[menuTape[i],barTape[i]]){
+                assert(b.tag==i&&b.target==self&&b.action==@selector(transport:));
+                assert(b.enabled==tape[i].enabled);
+                assert([b.toolTip isEqual:tape[i].toolTip]);
+                assert([b.accessibilityLabel isEqual:tape[i].accessibilityLabel]);
+            }
+        }
+    };
+    checkMirrors();
+    assert(!barTape[Reject].enabled&&!menuTape[Reject].enabled);
+    Snapshot paused=cloud;paused.state=0;[self displayPlayer:paused];checkMirrors();
+    assert([playerTitle.title isEqual:theme.title]&&[menuPlayerState.stringValue isEqual:@"已暂停"]);
+    assert([barTape[Toggle].accessibilityLabel containsString:@"播放"]);
+    [self displayPlayer:cloud];
     Snapshot heart=cloud;observe(heart,command(@"取消喜欢"),true,false);
     [self displayPlayer:heart];assert(!tape[Love].enabled&&tape[Love]->liked&&!tape[Reject].enabled);
     assert(tape[Previous].enabled&&tape[Next].enabled);
-    [self photo:@"saved.png"];
+    [self photo:@"saved.png"];checkMirrors();
+    assert(!barTape[Love].enabled&&!menuTape[Love].enabled&&menuTape[Love]->liked);
+    Song::Value longTitle{@"航线与月光 👩‍🚀 夜色里的海岸公路 · Midnight Over The Coast",@"b",1};
+    [self receiveSong:longTitle];
+    assert([statusCaption hasSuffix:@"…"]&&[playerTitle.toolTip containsString:longTitle.title]);
+    assert(!tape[Love]->liked&&!menuTape[Love]->liked&&!barTape[Love].enabled);
+    assert([statusCaption sizeWithAttributes:@{NSFontAttributeName:[NSFont menuBarFontOfSize:0]}].width<=126);
+    assert([menuScreen->primary isEqual:longTitle.title]);[self photo:@"long-title.png"];
+    [self receiveSong:Song::Value{}];assert(!trackName&&!statusCaption.length&&[playerTitle.title isEqual:@"网易云音乐"]);
+    [self receiveSong:theme];
     Snapshot untrusted;
     [self displayPlayer:untrusted];assert(!allowPlayer.hidden&&!tape[Love].enabled&&!tape[Toggle].enabled);
     for(auto &key:tape)assert(!key.enabled);
+    assert(!menuAllow.hidden&&[playerTitle.title isEqual:theme.title]);checkMirrors();
     [self photo:@"permission.png"];
     transportSource=Apple;playerRoutes.candidates=Apple;
-    Snapshot apple=cloud;apple.reject=true;apple.negative=0;
+    streamedSong=Song::Value{};
+    Snapshot apple=cloud;apple.reject=true;apple.negative=0;apple.title=@"Studio Theme";
     [self displayPlayer:apple];assert(tape[Reject].enabled&&tape[Love].enabled);
+    assert([playerTitle.title isEqual:apple.title]&&[menuScreen->primary isEqual:apple.title]);checkMirrors();
+    for(int i=0;i<keyCount;i++)for(NSButton *b in @[tape[i],menuTape[i],barTape[i]]){
+        capturedKey=-1;[b performClick:nil];assert(capturedKey==i);
+    }
+    fprintf(stderr,"PASS 15 button bindings / title changes and fallbacks / heart reset / menu geometry.\n");
     [self photo:@"apple-controls.png"];
     transportSource=None;playerRoutes.candidates=Cloud|Apple;
     [self displayPlayer:untrusted];assert(!tape[Reject].enabled&&!tape[Toggle].enabled&&!tape[Love].enabled);
+    assert(!trackName&&!statusCaption.length);
     [self photo:@"choose.png"];
-    transportSource=Cloud;playerRoutes.candidates=Cloud;[self displayPlayer:cloud];
+    transportSource=Cloud;playerRoutes.candidates=Cloud;[self receiveSong:theme];[self displayPlayer:cloud];
     auto original=link;auto originVol=remote->current;
     NSMenu *m=[self skinChoices];assert([m itemWithTitle:@"经典双色"].state==NSControlStateValueOn);
     [self changeSkin:[m itemWithTitle:@"琥珀橘"]];assert(isAmber());
@@ -212,6 +261,9 @@
     assert(remote->desired==-1&&out[1].lcd->level==28);
     menu=[NSMenu new];menu.autoenablesItems=NO;[self menuNeedsUpdate:menu];[self menuNeedsUpdate:menu];
     assert([menu itemWithTitle:@"打开同步监看"]!=nil);
+    assert([menu itemWithTitle:@"在菜单栏直接显示五键"].state==NSControlStateValueOn);
+    [self toggleBarKeys:nil];assert(!keysInBar);
+    [self toggleBarKeys:nil];assert(keysInBar);
     assert([menu itemWithTitle:@"皮肤"].submenu.numberOfItems==2);
     assert([menu itemWithTitle:@"仅网易云音乐"]!=nil);
     assert([menu itemAtIndex:0].view==menuPane);

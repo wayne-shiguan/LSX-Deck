@@ -1,5 +1,5 @@
 // Entirely synthetic command dictionaries. No app launches, AX calls or media.
-#include "../src/PlayerPolicy.hpp"
+#include "../src/SongTitle.hpp"
 #include <cassert>
 #include <cstdio>
 using namespace Transport;
@@ -16,6 +16,31 @@ static void scenario(Action action,Snapshot painted,Snapshot initial,Snapshot af
     assert([result isEqual:expected]&&ratings==writes&&next==skips);
 }
 int main(){@autoreleasepool{
+    auto payload=[](id t,id owner,id pid=(@77)){
+        return @{@"bundleIdentifier":owner,@"title":t,@"processIdentifier":pid,@"playing":@YES,
+                 @"contentItemIdentifier":@123};
+    };
+    auto packet=[](id v,BOOL diff=NO){
+        return [NSJSONSerialization dataWithJSONObject:@{@"type":@"data",@"payload":v,@"diff":@(diff)}
+                                               options:0 error:nil];
+    };
+    auto data=packet(payload(@" \t 远方\n    👨‍👩‍👧‍👦\u202e 👋🏾  ",bundle(Cloud)));
+    auto first=Song::parse(data,Cloud,77);
+    assert([first.title isEqual:@"远方 👨‍👩‍👧‍👦 👋🏾"]&&[first.identifier isEqual:@"123"]&&first.active==1);
+    assert(first.matches(Song::parse(data,Cloud,77)));
+    assert(!first.matches(Song::parse(packet(payload(@"Other",bundle(Cloud))),Cloud,77)));
+    assert(!Song::parse(data,Apple,77).title&&!Song::parse(data,Cloud,76).title);
+    assert(!Song::parse(data,None,77).title&&!Song::parse(data,Cloud,0).title);
+    assert(!Song::parse(packet(payload(@"Browser",@"com.example.browser")),Cloud,77).title);
+    assert(!Song::parse(packet(payload(@"Ignored",bundle(Cloud)),YES),Cloud,77).title);
+    assert(!Song::parse(packet(payload(@"No PID",bundle(Cloud),@"77")),Cloud,77).title);
+    assert(!Song::parse(packet(payload(NSNull.null,bundle(Cloud))),Cloud,77).title);
+    assert(!Song::parse(packet(NSNull.null),Cloud,77).title);
+    assert(!Song::parse([NSMutableData dataWithLength:131073],Cloud,77).title);
+    assert(!Song::parse([@"broken" dataUsingEncoding:NSUTF8StringEncoding],Cloud,77).title);
+    assert(!Song::clean(@" \u200b\n ")&&!Song::clean(@104));
+    assert([Song::parse(packet(payload(@"Studio Theme",bundle(Apple))),Apple,77).title isEqual:@"Studio Theme"]);
+    puts("PASS titles / exact bundle and PID / malformed, oversized and foreign events / emoji");
     assert(!includes(false,true,true,false,true,true));
     assert(!includes(true,true,true,true,true,true));
     assert(!includes(true,false,false,false,true,true));

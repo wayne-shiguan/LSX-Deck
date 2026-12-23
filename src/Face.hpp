@@ -459,8 +459,9 @@ struct Lamp {
     self.accessibilityElement=YES;self.accessibilityRole=NSAccessibilityStaticTextRole;self.accessibilityLabel=self.toolTip;
 }
 -(void)drawRect:(NSRect)rect{
-    led(11,12,light,YES);typeIn(primary,R(23,0,223,21),12.2,light,NSFontWeightBold,NSTextAlignmentLeft);
-    typeIn(secondary,R(23,18,224,18),10.5,0xbdcbc6,NSFontWeightMedium,NSTextAlignmentLeft);
+    CGFloat width=NSWidth(self.bounds)-28;
+    led(11,12,light,YES);typeIn(primary,R(23,0,width,21),12.2,light,NSFontWeightBold,NSTextAlignmentLeft);
+    typeIn(secondary,R(23,18,width,18),10.5,0xbdcbc6,NSFontWeightMedium,NSTextAlignmentLeft);
 }
 @end
 
@@ -490,8 +491,9 @@ static NSImage *switchGlyph(BOOL active,BOOL pending){
 -(void)drawRect:(NSRect)dirty{
     grad(inset(self.bounds,1),8,0xe4e5df,0xb9bdbb);
     edge(inset(self.bounds,1),0x969f9e,8,.75);
-    bezel(R(8,7,190,42),5);engrave(9,54,244,1);
-    bezel(R(8,61,144,32),5);
+    bezel(R(8,7,190,42),5);
+    bezel(R(91,89,80,32),4);engrave(9,125,244,1);
+    bezel(R(8,130,144,32),5);
 }
 @end
 

@@ -6,6 +6,14 @@ A menu bar mixer for sending individual Mac apps to a KEF LSX II over AirPlay 2.
 
 ![LSX Deck with simulated audio and player state](classic.png)
 
+## Menu bar
+
+<img src="menu.png" width="282" alt="Compact menu bar and panel with a simulated title and five transport and feedback controls">
+
+The menu bar shows the current song and five controls while a supported player is routed. Click the song or the rocker for the compact panel. Uncheck 在菜单栏直接显示五键 to hide just the inline keys. The full mixer shows the song between the heart and trash buttons. Hover for the full title.
+
+The build downloads a pinned [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter/tree/v0.9.1) source archive and verifies its SHA-256 checksum before compiling the reader. It uses the system Perl interpreter and a private macOS interface that may change. Only metadata matching the selected app and process is accepted. No artwork is requested and no listening history is saved. Music can also supply a title through previously authorized Apple Events. The app displays the source when no matching title is available.
+
 ## Build and pair
 
 Requirements are an Apple Silicon Mac, macOS 26 or later, Xcode Command Line Tools, [uv](https://docs.astral.sh/uv/getting-started/installation/), and an LSX II set up on the same trusted LAN. The interface is in Chinese. This source release targets the original LSX II. Other AirPlay devices, LSX II LT and multi-room groups are unsupported.
@@ -26,7 +34,7 @@ The configuration tool looks for compatible Bonjour advertisements. Select the n
 1. Open a player, choose its channel and select LSX II as the destination. Switch it on. Wait for the AirPlay 2 indicator, then start playback at low volume.
 2. The channel knob controls mix level. The fader controls the speaker. Both accept the scroll wheel. The upper-right switch stops all routing. The separate 全部声音 switch sends system audio while keeping explicitly local channels on local outputs.
 3. The top row below the channels is Previous, Play/Pause and Next. Below it, the heart saves without skipping. The center display shows the target. The trash icon requests negative feedback and skips once the player confirms. A combined native dislike-and-skip command is issued once. Unsupported actions stay disabled. No library deletion, track removal or unfavoriting is requested.
-4. Controls follow the routed local player. When both clients are active, click the player name to select one. NetEase Cloud Music relies on explicit Control menu entries. Music on macOS uses Apple Events and requires a readable track ID for feedback. Content restrictions, menu languages, client versions and unavailable feedback commands can limit support. Direct playback from an iPhone cannot be controlled here.
+4. Controls follow the routed local player. When both clients are active, click the small display in the mixer to select one. NetEase Cloud Music relies on explicit Control menu entries. Music on macOS uses Apple Events and requires a readable track ID for feedback. Content restrictions, menu languages, client versions and unavailable feedback commands can limit support. Direct playback from an iPhone cannot be controlled here.
 5. The three icons under speaker volume select 305, 380 and 520 ms of sender buffering. Move right if playback crackles. The right-hand level meter is an estimate. Neither readout measures actual sound in the room. LSX Monitor delays a selected window locally for continuous video review. For interactive editing or gaming, use a wired output.
 
 ## Permissions and testing

@@ -63,10 +63,23 @@ static void threePresetRocker(NSRect b,NSInteger current,BOOL pressing,NSInteger
 @implementation SourceTitle
 -(BOOL)isFlipped{return YES;}
 -(void)drawRect:(NSRect)rect{
-    typeIn(self.title,self.bounds,10.5,self.highlighted?kIce:0xeaf0ed,NSFontWeightSemibold);
+    NSFont *f=[NSFont systemFontOfSize:10.5 weight:NSFontWeightSemibold];
+    CGFloat s=[self.title sizeWithAttributes:@{NSFontAttributeName:f}].width>NSWidth(self.bounds)?9.5:10.5;
+    typeIn(self.title,self.bounds,s,self.highlighted?kIce:0xeaf0ed,NSFontWeightSemibold);
 }
 @end
-@interface TapeKey:NSButton {
+@interface PlayerButton:NSButton
+@end
+@implementation PlayerButton
+-(BOOL)acceptsFirstMouse:(NSEvent*)e{return YES;}
+-(BOOL)mouseDownCanMoveWindow{return NO;}
+// Claim the mouse sequence for a borderless button inside a status or menu view.
+// The standard button tracking loop still handles drag-out cancellation.
+-(void)mouseDown:(NSEvent*)event{
+    if(self.enabled)[super mouseDown:event];
+}
+@end
+@interface TapeKey:PlayerButton {
 @public
     BOOL playing,liked;
 }
@@ -74,7 +87,6 @@ static void threePresetRocker(NSRect b,NSInteger current,BOOL pressing,NSInteger
 @end
 @implementation TapeKey
 -(BOOL)isFlipped{return YES;}
--(BOOL)acceptsFirstMouse:(NSEvent*)e{return YES;}
 -(void)player:(NSString*)name active:(BOOL)active liked:(BOOL)saved enabled:(BOOL)can hint:(NSString*)reason{
     using namespace Transport;
     NSString *action=self.tag==Reject?@"不喜欢并下一首":self.tag==Previous?@"上一首":

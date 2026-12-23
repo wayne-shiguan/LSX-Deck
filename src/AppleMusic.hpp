@@ -73,6 +73,7 @@ struct MusicClient {
         s.state=state.enumCodeValue=='kPSP'?1:0;
         s.toggle=true;
         s.previous=s.next=track!=nil;
+        if(track)s.title=get('pnam',track).stringValue;
         s.identity=identity(track);
         if(!s.identity.length)return s;
         s.liked=boolean('pLov',track);

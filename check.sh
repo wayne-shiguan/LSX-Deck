@@ -10,6 +10,7 @@ for check in player_policy startup mixer; do
     "${native[@]}" "checks/$check.mm" -o "$dir/$check"
     "$dir/$check"
 done
+"$PY" -I -B checks/transport_sandbox.py
 /usr/bin/clang++ -std=c++17 -O2 checks/sound.cpp -o "$dir/sound"
 "$dir/sound"
 for check in profile controls presets timing_stress longplay verify_alac; do

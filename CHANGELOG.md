@@ -4,6 +4,7 @@
 
 | 标签 | 主要变化 |
 | --- | --- |
+| [v3.2.0](https://github.com/wayne-shiguan/LSX-Deck/tree/v3.2.0) | 菜单栏显示实时歌名，可直接使用五个播放和反馈键。点开歌名也能用双排按键、总开关和音量。主调音台在红心与垃圾桶之间显示曲名和播放状态。 |
 | [v3.1.1](https://github.com/wayne-shiguan/LSX-Deck/tree/v3.1.1) | 上排独立切歌与播放，下排红心、播放器小屏和垃圾桶。无线缓冲放到音箱音量下方，保持 466 × 474 点。等待 Mac 启动首次分流时，面板仍能操作。 |
 | [v3.1.0](https://github.com/wayne-shiguan/LSX-Deck/tree/v3.1.0) | 五键横排。识别实际发送的网易云或 Mac「音乐」，增设只收藏和不喜欢后跳过，播放器权限按需开启。 |
 | [v3.0.1](https://github.com/wayne-shiguan/LSX-Deck/tree/v3.0.1) | 修正网易云暂停后面板更新滞后。 |
