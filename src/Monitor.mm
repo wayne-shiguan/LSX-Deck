@@ -1,4 +1,5 @@
 #include "FrameFeed.hpp"
+#include "BufferPresets.hpp"
 #include <sys/stat.h>
 
 static NSTextField *caption(NSView*parent,NSString *txt,CGFloat size,NSFontWeight weight,NSColor *fg){
@@ -7,7 +8,7 @@ static NSTextField *caption(NSView*parent,NSString *txt,CGFloat size,NSFontWeigh
     [parent addSubview:v];return v;
 }
 static NSColor *white(CGFloat a){return [NSColor colorWithWhite:1 alpha:a];}
-static int leadFor(int ms){return ms==275?340:(ms==520?582:367);}
+static int leadFor(int ms){return BufferPresets::monitor(ms);}
 static int useLead(){
     auto *s=[NSUserDefaults.standardUserDefaults persistentDomainForName:@"io.github.lsxdeck.LSXDeck"];
     int ms=[s[@"lead-v1"] intValue];
@@ -104,7 +105,7 @@ static int useLead(){
     if([note.name isEqual:@"io.github.lsxdeck.LSXDeck.skin"]){
         if(![payload isEqual:@"amber"]&&![payload isEqual:@"classic"])return;
         deckSkin=skinFrom(payload);[self appearanceForDeck];
-    }else if(following&&[@[@"275",@"305",@"520"] containsObject:payload]){
+    }else if(following&&BufferPresets::valid(payload.integerValue)&&[payload isEqual:@(payload.integerValue).stringValue]){
         [self applyDelay:leadFor(payload.intValue)];
     }
 }

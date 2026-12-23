@@ -3,6 +3,11 @@ import pathlib,sys,asyncio,struct
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"src"))
 import air, driver
 from types import SimpleNamespace as Bag
+assert driver.PRESETS==(305,380,520)
+for bad in (0,80,220,275,300,306,999):
+    try:driver.Lead(305).change(bad)
+    except ValueError:pass
+    else:raise AssertionError('unsafe preset accepted')
 class Clock:
     instant=101.
     def monotonic(self):return self.instant
@@ -22,7 +27,7 @@ class Loopback:
         assert abs((101+self.sent*air.N/air.FS+.520-self.clock.instant)*1000-got)<1e-5
         self.ordinal+=1
         if self.ordinal%127==0 and self.ordinal<=127*9:
-            self.requested=[275,520,305,520,275,305,275,520,305][self.ordinal//127-1]
+            self.requested=[305,520,380,520,305,380,305,520,380][self.ordinal//127-1]
         if self.requested<0:self.requested=got
         self.incoming=self.requested.to_bytes(2,'big')+air.ZERO
         return len(value)
@@ -42,7 +47,7 @@ class Loopback:
         self.sent+=1;self.previous=now
         return n,header+payload
 async def simulate():
-    clock=Clock();lead=driver.Lead(305);wire=Loopback(clock,lead)
+    clock=Clock();lead=driver.Lead(380);wire=Loopback(clock,lead)
     air.time=air.asyncio=driver.time=wire.clock
     driver.os=wire;driver.select=Bag(select=lambda *x:(True,False,False))
     driver.emit=lambda evt,**kw:wire.ack.append(kw["ms"]) if evt=="preset" else None
@@ -54,6 +59,6 @@ async def simulate():
     pull=driver.Pull(live,3.6,lead)
     await live.send(pull,20)
     assert pull.slow==0 and live.blips==0
-    assert wire.seen==[305,275,520,305,520,275,305,275,520,305] and wire.ack==wire.seen[1:]
+    assert wire.seen==[380,305,520,380,520,305,380,305,520,380] and wire.ack==wire.seen[1:]
     print('PASS nine in-session changes',wire.seen,'|',wire.sent,'packets, continuous sequence, exact lead at each pull,',len(wire.fills),'fill blocks')
 asyncio.run(simulate())

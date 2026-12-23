@@ -1,5 +1,6 @@
 #pragma once
 #include "Bus.hpp"
+#include "BufferPresets.hpp"
 #include <sys/stat.h>
 #include <signal.h>
 #include <fcntl.h>
@@ -141,8 +142,8 @@ static NSString *reasonTitle(NSString *code){
     NSString *sender=[res stringByAppendingPathComponent:@"driver.py"];
     if(![NSFileManager.defaultManager isExecutableFileAtPath:python]){error=@"无线组件缺失";return NO;}
     child=[NSTask new];child.executableURL=[NSURL fileURLWithPath:python];
-    BOOL steps=ms==275||ms==305||ms==520;
-    child.arguments=steps?@[@"-I",@"-B",@"-u",sender,[@(ms) stringValue],@"--steps"]:@[@"-I",@"-B",@"-u",sender,[@(ms) stringValue]];
+    if(!BufferPresets::valid(ms)){error=@"无线缓冲档位无效";return NO;}
+    child.arguments=@[@"-I",@"-B",@"-u",sender,[@(ms) stringValue],@"--steps"];
     child.currentDirectoryURL=[NSURL fileURLWithPath:res];
     child.environment=@{@"HOME":NSHomeDirectory(),@"PATH":@"/usr/bin:/bin", @"LANG":@"en_US.UTF-8",@"TMPDIR":NSTemporaryDirectory()};
     NSPipe *up=[NSPipe pipe],*down=[NSPipe pipe];
@@ -166,9 +167,10 @@ static NSString *reasonTitle(NSString *code){
             while(stream&&fgets(line,sizeof(line),stream)){
                 if(line[0]=='?'){
                     if(self->interrupt.load()||outp<0){break;}
-                    int current=steps?atoi(line+1):applied;
-                    if(steps&&current!=275&&current!=305&&current!=520)break;
-                    int desired=steps?self->targetMs.load():current;
+                    int current=atoi(line+1);
+                    if(!BufferPresets::valid(current))break;
+                    int desired=self->targetMs.load();
+                    if(!BufferPresets::valid(desired))break;
                     wire[0]=htons((uint16_t)desired);
                     Bank positions=std::atomic_load(&self->bank);
                     if(applied!=current){
@@ -187,8 +189,8 @@ static NSString *reasonTitle(NSString *code){
                         int before=self->peak.load();
                         if(level>before)self->peak=level;
                     }else memset(buffer,0,352*4);
-                    size_t length=352*4+(steps?2:0);
-                    char *start=(char*)(steps?wire:buffer);
+                    size_t length=352*4+2;
+                    char *start=(char*)wire;
                     size_t sent=0;
                     while(sent<length){
                         auto n=write(outp,start+sent,length-sent);

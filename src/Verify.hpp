@@ -78,7 +78,7 @@
             if(problem){[self finish:problem];return;}
             phase=5;wait=tick;return;
         }
-        BOOL presets=[kind isEqual:@"--check-presets"]&&delay==305;
+        BOOL presets=[kind isEqual:@"--check-presets"]&&delay==380;
         if(!presets&&![kind isEqual:@"--check-air"]){[self finish:@"无效测试"];return;}
         if(presets)leads=[NSMutableArray new];
         link=[[LSXLink alloc] initWithSource:checkID skip:nil delay:delay gain:presets?.27f:1.f];
@@ -100,8 +100,8 @@
             if(switchStart){
                 int t=tick-switchStart;
                 if(t==10)link->targetMs=520;
-                if(t==25)link->targetMs=275;
-                if(t==47)link->targetMs=305;
+                if(t==25)link->targetMs=305;
+                if(t==47)link->targetMs=380;
                 NSNumber *applied=@(link->actualMs.load());
                 if(![leads.lastObject isEqual:applied])[leads addObject:applied];
             }

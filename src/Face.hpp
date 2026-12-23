@@ -65,6 +65,7 @@ static NSString *compactName(NSString *name){
     if([name containsString:@"AirPods"])return @"AirPods";
     return name;
 }
+#include "Hardware.hpp"
 @interface Chassis:NSView { @public int page; }
 @end
 @implementation Chassis
@@ -86,14 +87,17 @@ static NSString *compactName(NSString *name){
     bezel(R(86,10,262,42),6);
     typeIn(@"总开关",R(350,17,48,25),11,kText,NSFontWeightSemibold);
     for(int i=0;i<3;i++){
-        int x=14+i*84;
-        if(i)engrave(x,133,.8,235);
-        typeIn([NSString stringWithFormat:@"CH  %02d",page*3+i+1],R(x+7,132,70,18),10,kDark,NSFontWeightBold,NSTextAlignmentCenter,YES,.6);
+        int x=14+i*108;
+        if(i)engrave(x,166,.8,186);
+        typeIn([NSString stringWithFormat:@"CH  %02d",page*3+i+1],R(x+4,162,100,18),10,kDark,NSFontWeightBold,NSTextAlignmentCenter,YES,.8);
     }
-    engrave(267,128,1,246);engrave(360,133,.8,235);
-    typeIn(@"无线缓冲",R(269,131,91,21),12,kText,NSFontWeightBold);
-    typeIn(@"音箱音量",R(362,131,89,21),12,kText,NSFontWeightBold);
-    engrave(15,378,436,.9);engrave(15,426,436,.9);
+    engrave(15,160,319,.85);engrave(340,128,1,226);
+    typeIn(@"音箱音量",R(341,128,111,21),12.5,kText,NSFontWeightBold);
+    engrave(15,359,436,.9);
+    typeIn(@"网易云音乐",R(19,362,100,20),12,kText,NSFontWeightBold,NSTextAlignmentLeft);
+    engrave(225,366,1,58);
+    typeIn(@"无线缓冲",R(239,362,100,20),12,kText,NSFontWeightBold,NSTextAlignmentLeft);
+    engrave(15,431,436,.9);
 }
 @end
 
@@ -115,8 +119,12 @@ static NSString *compactName(NSString *name){
     [NSGraphicsContext saveGraphicsState];
     auto shadow=[NSShadow new];shadow.shadowColor=ink(c,.55);shadow.shadowOffset=NSZeroSize;shadow.shadowBlurRadius=4;
     if(!dim)[shadow set];
-    typeIn(s,R(2,1,b.size.width-21,b.size.height-3),21,dim?0x83918b:c,NSFontWeightMedium,NSTextAlignmentRight,YES);
-    typeIn(milliseconds?@"ms":@"%",R(b.size.width-(milliseconds?19:17),8,milliseconds?17:11,19),milliseconds?9.5:11,dim?0x83918b:c,NSFontWeightBold,NSTextAlignmentCenter,YES);
+    if(milliseconds){
+        typeIn([s stringByAppendingString:@" ms"],R(1,-.6,NSWidth(b)-2,NSHeight(b)),12.5,c,NSFontWeightSemibold,NSTextAlignmentCenter,YES);
+    }else{
+        typeIn(s,R(2,1,b.size.width-23,b.size.height-3),21,dim?0x83918b:c,NSFontWeightMedium,NSTextAlignmentRight,YES);
+        typeIn(@"%",R(b.size.width-20,8,13,19),11,dim?0x83918b:c,NSFontWeightBold,NSTextAlignmentCenter,YES);
+    }
     [NSGraphicsContext restoreGraphicsState];
 }
 @end
@@ -124,7 +132,7 @@ enum class SwitchKind {key,menu,patch,rocker,power,monitor,spare};
 @interface DeviceButton:NSButton{
 @public
     SwitchKind kind;
-    BOOL on,blink;
+    BOOL on,blink,rockerHeld,rockerRight;
     NSString *legend;
     NSImage *badge;
 }
@@ -133,6 +141,27 @@ enum class SwitchKind {key,menu,patch,rocker,power,monitor,spare};
 @implementation DeviceButton
 -(BOOL)isFlipped{return YES;}
 -(BOOL)acceptsFirstMouse:(NSEvent*)e{return YES;}
+-(BOOL)rightAt:(NSEvent*)event{
+    CGFloat x=[self convertPoint:event.locationInWindow fromView:nil].x-NSMidX(self.bounds);
+    return fabs(x)<3?!on:x>0;
+}
+-(void)mouseDown:(NSEvent*)event{
+    if(kind!=SwitchKind::rocker){[super mouseDown:event];return;}
+    if(!self.enabled)return;
+    rockerHeld=YES;rockerRight=[self rightAt:event];self.needsDisplay=YES;
+}
+-(void)mouseDragged:(NSEvent*)event{
+    if(kind!=SwitchKind::rocker){[super mouseDragged:event];return;}
+    if(!rockerHeld)return;
+    rockerRight=[self rightAt:event];self.needsDisplay=YES;
+}
+-(void)mouseUp:(NSEvent*)event{
+    if(kind!=SwitchKind::rocker){[super mouseUp:event];return;}
+    if(!rockerHeld)return;
+    rockerHeld=NO;self.needsDisplay=YES;
+    if(!self.enabled||!NSPointInRect([self convertPoint:event.locationInWindow fromView:nil],self.bounds))return;
+    if(on!=[self rightAt:event])[self sendAction:self.action to:self.target];
+}
 -(void)show:(NSString*)s active:(BOOL)lit{
     if([legend isEqual:s]&&on==lit)return;legend=s;self.title=s;on=lit;self.needsDisplay=YES;
 }
@@ -140,7 +169,13 @@ enum class SwitchKind {key,menu,patch,rocker,power,monitor,spare};
     NSRect b=inset(self.bounds,1.5);
     CGFloat w=self.bounds.size.width,h=self.bounds.size.height;
     BOOL down=self.highlighted;
-    if(kind==SwitchKind::rocker||kind==SwitchKind::power){
+    if(kind==SwitchKind::rocker){
+        keyBase(b);
+        rockerFace(R(4,4,w/2-5,h-8.5),!on,(rockerHeld&&!rockerRight)||(down&&on),@"OFF",NO,kIce,NO);
+        rockerFace(R(w/2+1,4,w/2-5,h-8.5),on,(rockerHeld&&rockerRight)||(down&&!on),@"ON",NO,kIce);
+        return;
+    }
+    if(kind==SwitchKind::power){
         BOOL power=kind==SwitchKind::power;
         int glow=power?0xff7543:0x54edbe;
         bezel(b,6);
@@ -229,6 +264,7 @@ struct Wheel {
 @interface LevelControl:NSSlider{
 @public
     BOOL rotary,hardware,dragging,stepped;
+    NSInteger pressedSlot;
     double lastWheelPreset;
     Wheel wheel;
     double startValue;
@@ -239,6 +275,9 @@ struct Wheel {
 -(BOOL)isFlipped{return YES;}
 -(BOOL)acceptsFirstMouse:(NSEvent*)e{return YES;}
 -(BOOL)acceptsFirstResponder{return YES;}
+-(NSInteger)positionForPoint:(NSPoint)point{
+    return NSPointInRect(point,self.bounds)?std::clamp<NSInteger>(floor(point.x*3./NSWidth(self.bounds)),0,2):-1;
+}
 -(void)sendLevel:(double)number{
     if(!self.enabled)return;
     NSInteger q=(NSInteger)lround(std::clamp(number,self.minValue,self.maxValue));
@@ -257,10 +296,7 @@ struct Wheel {
     if(!self.enabled)return;[self.window makeFirstResponder:self];
     began=[self convertPoint:e.locationInWindow fromView:nil];startValue=self.doubleValue;dragging=YES;
     if(stepped){
-        if(e.clickCount>=2){[self sendLevel:1];dragging=NO;return;}
-        double target=2.*(1.-(began.y-16.)/(NSHeight(self.bounds)-32.));
-        if(fabs(target-startValue)>.24){[self sendLevel:target];startValue=self.doubleValue;}
-        return;
+        pressedSlot=[self positionForPoint:began];self.needsDisplay=YES;return;
     }
     if(e.clickCount==2&&rotary){[self sendLevel:100];dragging=NO;return;}
     if(!rotary&&!hardware){
@@ -273,10 +309,16 @@ struct Wheel {
     if(!dragging||!self.enabled)return;
     NSPoint q=[self convertPoint:e.locationInWindow fromView:nil];
     double delta=began.y-q.y+(rotary?.5*(q.x-began.x):0);
-    if(stepped){[self sendLevel:2.*(1.-(q.y-16.)/(NSHeight(self.bounds)-32.))];return;}
+    if(stepped){pressedSlot=[self positionForPoint:q];self.needsDisplay=YES;return;}
     [self sendLevel:startValue+delta*(rotary?.83:100./(NSHeight(self.bounds)-30))*(e.modifierFlags&NSEventModifierFlagShift?.25:1.)];
 }
--(void)mouseUp:(NSEvent*)e{dragging=NO;}
+-(void)mouseUp:(NSEvent*)e{
+    BOOL commit=dragging&&stepped;dragging=NO;
+    if(!commit)return;
+    NSInteger release=[self positionForPoint:[self convertPoint:e.locationInWindow fromView:nil]];
+    if(release>=0)[self sendLevel:release];
+    self.needsDisplay=YES;
+}
 -(BOOL)accessibilityPerformIncrement{if(!self.enabled)return NO;[self sendLevel:self.doubleValue+1];return YES;}
 -(BOOL)accessibilityPerformDecrement{if(!self.enabled)return NO;[self sendLevel:self.doubleValue-1];return YES;}
 -(void)keyDown:(NSEvent*)e{
@@ -307,35 +349,9 @@ struct Wheel {
         dot(x,y,2.5,0x181d1f);
         return;
     }
-    CGFloat x=stepped?27:33,span=h-(stepped?32:30),at=stepped?16+round(span*(1-self.doubleValue*.5)):15+round(span*(1-v));
-    if(stepped){
-        NSArray *icons=@[@"hourglass",@"headphones",@"bolt.fill"];
-        for(int j=0;j<3;j++){
-            CGFloat y=16+round(span*j*.5);BOOL active=self.integerValue==2-j;
-            fill(R(x-19,y-1,12,2),0xffffff,.7,.7);
-            fill(R(x-19,y-1.5,12,2),active?0x151715:0x6a7071,.7);
-            fill(R(x+7,y-1,10,2),0xffffff,.7,.65);
-            fill(R(x+7,y-1.5,10,2),active?0x151715:0x6a7071,.7);
-            CGFloat cx=59;
-            dot(cx,y+.5,12.3,0xffffff,.62);
-            dot(cx,y,12,active?0x23282a:0x777d7e);
-            dot(cx,y,11,active?0x171b1d:0xd8dbd8);
-            NSImage *icon=[[NSImage imageWithSystemSymbolName:icons[j] accessibilityDescription:nil] imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:13 weight:NSFontWeightBold]];
-            int tone=active?kIce:kSoft;
-            NSImageSymbolConfiguration *tint=[NSImageSymbolConfiguration configurationWithPaletteColors:@[ink(tone)]];
-            icon=[icon imageWithSymbolConfiguration:tint];
-            auto sz=icon.size;CGFloat scale=std::min(17./sz.width,16./sz.height);
-            auto place=R(cx-sz.width*scale/2,y-sz.height*scale/2,sz.width*scale,sz.height*scale);
-            [icon drawInRect:place fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1. respectFlipped:YES hints:nil];
-        }
-        for(int i=0;i<2;i++){
-            CGFloat y=16+round(span*(.25+.5*i));
-            for(int j=-1;j<=1;j++){
-                seg(x-11,y+j*4,x-7,y+j*4,kSoft,1,.52);
-                seg(x+7,y+j*4,x+11,y+j*4,kSoft,1,.52);
-            }
-        }
-    }else for(int i=0;i<=20;i++){
+    if(stepped){threePresetRocker(self.bounds,self.integerValue,dragging,pressedSlot);return;}
+    CGFloat x=33,span=h-30,at=15+round(span*(1-v));
+    for(int i=0;i<=20;i++){
         CGFloat y=round(15+span*i/20.)+.5,b=i%5==0?13:(i%2==0?9:6);
         seg(x-8-b,y,x-8,y,kSoft,1,.87);
         seg(x+8,y,x+8+b,y,kSoft,1,.87);
@@ -474,8 +490,7 @@ static NSImage *switchGlyph(BOOL active,BOOL pending){
 @end
 
 
-// A two-position slide switch. Positions stay fixed when the engraved lever
-// moves. Commit only on mouse-up, so passing across the slot cannot reroute audio.
+// A two-position rocker. Only commit on release so a drag across it cannot reroute audio.
 @interface AllSoundsSwitch:NSButton {
 @public
     BOOL routed;
@@ -504,7 +519,7 @@ static NSImage *switchGlyph(BOOL active,BOOL pending){
     [self.window makeFirstResponder:self];
     held=YES;moved=NO;
     origin=[self convertPoint:event.locationInWindow fromView:nil].x;
-    thumb=routed?1.:0.;self.needsDisplay=YES;
+    thumb=origin<65||fabs(origin-131.)<4?!routed:origin>=131.;self.needsDisplay=YES;
 }
 -(void)mouseDragged:(NSEvent*)event{
     if(!held)return;
@@ -526,29 +541,10 @@ static NSImage *switchGlyph(BOOL active,BOOL pending){
     [super keyDown:event];
 }
 -(void)drawRect:(NSRect)dirty{
-    CGFloat t=held?thumb:(routed?1.:0.);
-    BOOL lit=held?t>.5:routed;
-    typeIn(@"全部声音",R(0,0,64,41),12.5,kText,NSFontWeightBold);
-    NSRect base=R(65,3,132,35);
-    bezel(base,6);
-    fill(inset(base,2),lit?0x20534c:0x252b2c,4);
-    typeIn(@"关",R(67,0,23,41),11.5,lit?0xa7aeac:0xf6f7f0,NSFontWeightBold);
-    typeIn(@"开",R(172,0,23,41),11.5,lit?kIce:0xa7aeac,NSFontWeightBold);
-    fill(R(90,7,82,28),0x0b1011,4);edge(R(90,7,82,28),0x818788,4,.8,.6);
-    fill(R(99,18,64,5),0x383f40,2.5);
-    if(t>0)fill(R(100,19,t*55,3),kIce,1.5,.83);
-    for(int x:{99,163})dot(x,20.5,2.2,lit?kIce:0x818788,lit?.85:.45);
-    NSRect cap=R(92+round(t*42),8,36,25);
-    fill(NSOffsetRect(cap,0,1.2),0x000000,3,.8);
-    BOOL hot=lit&&isAmber();
-    grad(cap,3,hot?0xff8d61:0xd4d7d5,hot?0xb73c19:0x62696a);
-    edge(cap,0xffffff,3,.8,.66);
-    int middle=(int)NSMidX(cap);
-    for(int j=-2;j<=2;j++){
-        CGFloat x=middle+j*4.;
-        seg(x,12,x,29,0x151716,1.25,.69);
-        seg(x+1,12,x+1,29,0xffffff,.8,.62);
-    }
-    if(held||self.highlighted)fill(cap,0x111717,3,.13);
+    BOOL lit=held?thumb>=.5:routed;
+    typeIn(@"全部声音",R(0,0,64,37),12.5,kText,NSFontWeightBold);
+    keyBase(R(65,2,132,33));
+    rockerFace(R(68,5,62,26.5),!routed,held&&!lit,@"关",NO,kIce,NO);
+    rockerFace(R(132,5,62,26.5),routed,held&&lit,@"开",NO,kIce);
 }
 @end

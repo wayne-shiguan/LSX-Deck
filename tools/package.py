@@ -27,9 +27,9 @@ def sign(p):
 def app(root,display,name,ident,src,more):
     con=root/'Contents';exe=con/'MacOS'/name
     exe.parent.mkdir(exist_ok=True,parents=True)
-    call('/usr/bin/clang++','-std=c++17','-O2','-fobjc-arc','-mmacosx-version-min=26.0','-framework','Cocoa','-framework','CoreAudio','-framework','AVFoundation',src,'-o',exe)
+    call('/usr/bin/clang++','-std=c++17','-O2','-fobjc-arc','-mmacosx-version-min=26.0','-framework','Cocoa','-framework','ApplicationServices','-framework','CoreAudio','-framework','AVFoundation',src,'-o',exe)
     meta=dict(CFBundleDisplayName=display,CFBundleName=display,CFBundleExecutable=name,CFBundleIdentifier=ident,CFBundleVersion='1',CFBundleShortVersionString='1.0',CFBundlePackageType='APPL',LSMinimumSystemVersion='26.0',LSUIElement=True,NSHighResolutionCapable=True,NSPrincipalClass='NSApplication',**more)
-    if name=='LSXDeck':meta.update(CFBundleVersion='23',CFBundleShortVersionString='2.3')
+    if name=='LSXDeck':meta.update(CFBundleVersion='30',CFBundleShortVersionString='3.0')
     (con/'Info.plist').write_bytes(plistlib.dumps(meta))
 app(marker,'LSX Marker','LSXMarker','io.github.lsxdeck.LSXMarker','checks/Source.mm',{})
 sign(marker)

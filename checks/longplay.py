@@ -2,7 +2,7 @@
 import sys, pathlib, asyncio, time, struct
 from types import SimpleNamespace as Bag
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"src"))
-import air
+import air,driver
 
 class Time:
     t=100.
@@ -33,7 +33,7 @@ async def test(ms,seconds):
         s.audio=Channel();s.conn=Bag(transport=Channel())
         s.proto=wire;s.ctx=Bag(control_port=0,rtpseq=65527)
         s.ip='test';s.rtsp=Bag(session_id=436);s.rtp0=0xffffa000
-        s.release=lambda t:max(0,min(1,(t-1.8)/1.2))*(520-ms)/1000
+        s.release=driver.Lead(ms)
         def pull(pos,t):
             if pos>6*air.FS:assert abs((100+pos/air.FS+.520-t)-ms/1000)<1e-8
             return air.ZERO
@@ -43,4 +43,4 @@ async def test(ms,seconds):
         print('PASS',ms,'ms',seconds,'simulated seconds',wire.sent,'packets',wire.times,'timing updates')
     finally:
         air.time,air.asyncio=original
-for ms in (275,305,520):asyncio.run(test(ms,1800))
+for ms in (305,380,520):asyncio.run(test(ms,1800))

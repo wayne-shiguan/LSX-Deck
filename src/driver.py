@@ -4,7 +4,7 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from air import Live, N, ZERO, FS, emit, state, resolve
 
-PRESETS=(275,305,520)
+PRESETS=(305,380,520)
 
 class Lead:
     """Adjust pull lead without renegotiating the fixed 520 ms receiver clock.
@@ -156,5 +156,5 @@ if __name__=='__main__':
     from receiver import HOSTNAME as host
     if not host:emit('failure',reason='no-profile');sys.exit(64)
     delay=int(sys.argv[1])
-    if not 20<=delay<=1000:sys.exit(64)
+    if delay not in PRESETS:sys.exit(64)
     asyncio.run(route(host,delay,delay in PRESETS and "--steps" in sys.argv))

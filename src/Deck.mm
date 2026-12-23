@@ -1,6 +1,7 @@
 #include "Verify.hpp"
 #include "Remote.hpp"
 #include "Face.hpp"
+#include "Transport.hpp"
 
 static NSImage *symbol(NSString *name){return [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];}
 static NSString *const wireless=@"air";
@@ -91,7 +92,11 @@ struct PanelMain {
     PanelStrip ch[3];PanelMain out[2];
     AllSoundsSwitch *all;
     DeviceButton *power,*earlier,*later,*monitorButton,*skinButton;
-    NSTextField *paging,*hint;
+    NSTextField *paging,*hint,*playerState;
+    TapeKey *tape[3];
+    BOOL tapeBusy;
+    NSString *tapeMessage;
+    double tapeMessageUntil;
     NSMutableArray<Strip*> *strips;
     NSInteger page,delay;
     Strip *systemStrip;
@@ -145,34 +150,46 @@ struct PanelMain {
     bars=[[BridgeView alloc] initWithFrame:R(15,59,436,63)];
     bars.toolTip=@"左边是实际发送的左右声道峰值。右边按缓冲与设备延时估算同一信号的播出时间，不使用麦克风。";
     [body addSubview:bars];
-    for(int i=0;i<3;i++){
-        auto &p=ch[i];int x=14+84*i;
-        p.choose=[self button:SwitchKind::menu rect:R(x+3,153,78,33) label:@"选择应用" action:@selector(sourceMenu:) tag:i];
-        p.knob=[self level:R(x+3,190,64,65) label:@"通道音量" tag:i action:@selector(trim:) rotary:YES hardware:NO];
-        p.vu=[[ChannelLamp alloc]initWithFrame:R(x+68,195,9,57)];[body addSubview:p.vu];
-        p.percent=caption(body,@"100%",R(x+6,256,72,20),13,YES);
-        p.patch=[self button:SwitchKind::patch rect:R(x+4,281,76,33) label:@"去向" action:@selector(destMenu:) tag:i];
-        p.rocker=[self button:SwitchKind::rocker rect:R(x+8,324,68,37) label:@"通道开关" action:@selector(toggle:) tag:i];
-        p.spare=[self button:SwitchKind::spare rect:R(x+5,155,74,206) label:@"加通道" action:@selector(addChannel:) tag:i];
-    }
-    for(int i=0;i<2;i++){
-        int x=269+92*i;auto &f=out[i];NSString *title=i?@"音箱音量":@"无线缓冲";
-        f.lcd=[[Display alloc] initWithFrame:R(x+5,153,81,38)];f.lcd->amber=i;f.lcd->milliseconds=!i;[body addSubview:f.lcd];
-        f.fader=[self level:R(x+7,195,78,170) label:title tag:i action:@selector(slide:) rotary:NO hardware:i];
-        if(!i){f.fader->stepped=YES;f.fader.maxValue=2;}
-    }
-    earlier=[self button:SwitchKind::key rect:R(15,386,29,33) label:@"‹" action:@selector(turn:) tag:-1];
-    earlier.accessibilityLabel=@"上一页";paging=caption(body,@"1/1",R(44,394,37,18),11,YES);
-    later=[self button:SwitchKind::key rect:R(81,386,29,33) label:@"›" action:@selector(turn:) tag:1];
-    later.accessibilityLabel=@"下一页";
-    all=[[AllSoundsSwitch alloc]initWithFrame:R(118,382,202,41)];
+    // Routing and paging sit above the three strips. The right-hand fader is
+    // reserved for hardware volume, well away from the per-channel controls.
+    all=[[AllSoundsSwitch alloc]initWithFrame:R(14,123,202,37)];
     all.bordered=NO;all.buttonType=NSButtonTypeMomentaryPushIn;all.target=self;all.action=@selector(all:);
-    all.toolTip=@"向左关闭，向右开启整机发送。已单独分配给耳机或其他本机输出的应用保持原去向。";
+    all.toolTip=@"向左关闭，向右开启整机发送。单独分配给耳机或其他本机输出的应用保持原去向。";
     [body addSubview:all];
-    monitorButton=[self button:SwitchKind::monitor rect:R(331,386,120,33) label:@"同步监看 ↗" action:@selector(monitor:) tag:0];
+    earlier=[self button:SwitchKind::key rect:R(239,126,30,31) label:@"‹" action:@selector(turn:) tag:-1];
+    earlier.accessibilityLabel=@"上一页";paging=caption(body,@"1/1",R(269,134,36,18),11,YES);
+    later=[self button:SwitchKind::key rect:R(305,126,30,31) label:@"›" action:@selector(turn:) tag:1];
+    later.accessibilityLabel=@"下一页";
+    for(int i=0;i<3;i++){
+        auto &p=ch[i];int x=14+108*i;
+        p.choose=[self button:SwitchKind::menu rect:R(x+6,179,96,30) label:@"选择应用" action:@selector(sourceMenu:) tag:i];
+        p.knob=[self level:R(x+14,210,64,63) label:@"通道音量" tag:i action:@selector(trim:) rotary:YES hardware:NO];
+        p.vu=[[ChannelLamp alloc]initWithFrame:R(x+84,214,9,56)];[body addSubview:p.vu];
+        p.percent=caption(body,@"100%",R(x+6,273,96,16),12.5,YES);
+        p.patch=[self button:SwitchKind::patch rect:R(x+6,289,96,29) label:@"去向" action:@selector(destMenu:) tag:i];
+        p.rocker=[self button:SwitchKind::rocker rect:R(x+10,320,88,34) label:@"通道开关" action:@selector(toggle:) tag:i];
+        p.spare=[self button:SwitchKind::spare rect:R(x+5,179,98,175) label:@"加通道" action:@selector(addChannel:) tag:i];
+    }
+    auto &master=out[1];
+    master.lcd=[[Display alloc] initWithFrame:R(352,152,90,38)];master.lcd->amber=YES;[body addSubview:master.lcd];
+    master.fader=[self level:R(359,192,81,164) label:@"音箱音量" tag:1 action:@selector(slide:) rotary:NO hardware:YES];
+    // Transport and buffer are independent rows of three tactile controls.
+    playerState=caption(body,@"未打开",R(120,365,92,17),11.5);
+    playerState.alignment=NSTextAlignmentRight;
+    for(int i=0;i<3;i++){
+        const CGFloat x[]={14,77,155},w[]={62,77,62};
+        auto *t=[[TapeKey alloc]initWithFrame:R(x[i],383,w[i],43)];
+        tape[i]=t;t.bordered=NO;t.title=@"";t.buttonType=NSButtonTypeMomentaryPushIn;t.tag=i-1;
+        t.target=self;t.action=@selector(transport:);[t updatePlayback:NO];[body addSubview:t];
+    }
+    auto &timing=out[0];
+    timing.lcd=[[Display alloc] initWithFrame:R(379,361,72,22)];timing.lcd->milliseconds=YES;[body addSubview:timing.lcd];
+    timing.fader=[self level:R(234,383,218,43) label:@"无线缓冲" tag:0 action:@selector(slide:) rotary:NO hardware:NO];
+    timing.fader->stepped=YES;timing.fader.maxValue=2;
+    skinButton=[self button:SwitchKind::menu rect:R(15,437,86,29) label:@"皮肤" action:@selector(skinPicker:) tag:0];
+    hint=caption(body,@"",R(103,443,235,18),11);
+    monitorButton=[self button:SwitchKind::monitor rect:R(344,437,107,29) label:@"同步监看 ↗" action:@selector(monitor:) tag:0];
     monitorButton.toolTip=@"打开 LSX Monitor，延后预览画面来对齐无线声音";
-    skinButton=[self button:SwitchKind::menu rect:R(15,433,86,30) label:@"皮肤" action:@selector(skinPicker:) tag:0];
-    hint=caption(body,@"",R(105,440,343,18),11);hint.alignment=NSTextAlignmentRight;
     [self repaintFinish];
     [win center];
 #ifndef MIXER_PROOF
@@ -196,7 +213,9 @@ struct PanelMain {
 -(void)loadSettings{
     auto *prefs=NSUserDefaults.standardUserDefaults;
     deckSkin=skinFrom([prefs stringForKey:@"skin-v1"]);
-    NSInteger d=[prefs integerForKey:@"lead-v1"];delay=(d==520||d==275)?d:305;
+    NSInteger d=[prefs integerForKey:@"lead-v1"];
+    delay=BufferPresets::restore(d);
+    if(d!=delay)[prefs setInteger:delay forKey:@"lead-v1"];
     systemStrip=[[Strip alloc]initWithKey:@"*"];systemStrip->name=@"整机";systemStrip->icon=symbol(@"macbook");
     BOOL migrating=![prefs objectForKey:@"system-trim"];
     double old=[prefs objectForKey:@"volume"]?std::clamp([prefs doubleForKey:@"volume"],0.,1.):1.;
@@ -259,7 +278,7 @@ struct PanelMain {
 }
 -(void)indicators{
     BOOL running=link&&link->ready;
-    NSString *under=@"拨开通道即可发送",*help=@"滚轮调节  ·  双击黑色推子回中间";
+    NSString *under=@"拨开通道即可发送",*help=@"旋钮、推子和缓冲都支持滚轮";
     NSInteger locals=0;
     for(Strip *s in strips)if(s->active&&![s air])locals++;
     if(running){
@@ -269,7 +288,7 @@ struct PanelMain {
         Bank bank=std::atomic_load(&link->bank);
         if(bank)for(auto &cap:bank->tracks){any|=cap->signalFrames>0;skips+=cap->q.holes+cap->q.trims+cap->q.overruns;}
         if(!any)help=@"等待音频 · 请在选定的应用里播放";
-        else if(skips>2)help=@"检测到转送中断，可将推子推到沙漏图标";
+        else if(skips>2)help=delay==BufferPresets::rapid?@"发送有中断，可试耳机档":delay==BufferPresets::normal?@"发送有中断，可试沙漏档":@"发送有中断，请检查本机音频";
         else if(!full)help=[NSString stringWithFormat:@"其余声音  →  %@",fallback?:@"Mac"];
         else help=@"总开关关闭后恢复原输出";
     }else if(link)under=@"AirPlay 2  ·  保留 Mac 默认输出";
@@ -280,8 +299,19 @@ struct PanelMain {
     if(remote->message.length)help=remote->message;
     if(link&&link->error.length)help=link->error;
     if(notice.length)help=notice;
+    if(tapeMessage.length&&NSDate.timeIntervalSinceReferenceDate<tapeMessageUntil)help=tapeMessage;
     NSString *line=[self summaryLine];
     [screen line:line info:under tint:notice.length||remote->message.length||(!running&&link)?kGold:kIce];
+    if(win.visible){
+        NSString *base=[NSString stringWithFormat:@"缓冲 %ld 毫秒，实际出声还要加上处理时间。",(long)delay];
+        if(running&&link->stats[@"packets"]){
+            uint64_t gaps=0;
+            Bank tracks=std::atomic_load(&link->bank);
+            if(tracks)for(auto &input:tracks->tracks)gaps+=input->q.holes+input->q.trims+input->q.overruns;
+            base=[base stringByAppendingFormat:@"\n当前连接已发送 %@ 包 · 重传 %@ · 发送晚点 %@\n当前通道队列异常 %llu 次。只统计发送侧。",link->stats[@"packets"],link->stats[@"retries"]?:@0,link->stats[@"late"]?:@0,gaps];
+        }
+        if(![out[0].lcd.toolTip isEqual:base])out[0].lcd.toolTip=base;
+    }
     if(![hint.stringValue isEqual:help]){hint.stringValue=help;hint.toolTip=help;}
     BOOL connected=running&&link->playing;
     NSString *shortLabel=@"LSX";
@@ -338,7 +368,7 @@ struct PanelMain {
         p.patch.toolTip=[s air]?@"AirPlay 2 → LSX II · 点按更换去向":outputName(available[s->dest]?:s->to);
         p.patch.accessibilityLabel=[NSString stringWithFormat:@"%@ 去向 %@",s->name,route];
         NSString *state=[NSString stringWithFormat:@"%@  %@",s->name,s->active?@"已开":@"已关"];
-        [p.rocker show:state active:s->active];p.rocker.accessibilityLabel=state;p.rocker.toolTip=[NSString stringWithFormat:@"%@ → %@ · 点按%@",s->name,route,s->active?@"关闭":@"开启"];
+        [p.rocker show:state active:s->active];p.rocker.accessibilityLabel=state;p.rocker.toolTip=[NSString stringWithFormat:@"%@ → %@ · 左关右开",s->name,route];
     }
     [power show:enabled?@"总开关 已开":@"总开关 已关" active:enabled];power.accessibilityLabel=power->legend;
     power.toolTip=enabled?@"停止所有分流，恢复原输出":@"重新开启上次关闭的通道";
@@ -348,15 +378,15 @@ struct PanelMain {
 }
 
 -(void)displayLead{
-    int pos=delay==275?0:delay==520?2:1;
+    int pos=BufferPresets::slot(delay);
     auto &f=out[0];[f.lcd show:(int)delay dimmed:NO];[self syncValue:f.fader n:pos];
     NSString *name=pos==0?@"短缓冲":pos==1?@"日常":@"稳定";
     f.fader.accessibilityLabel=[NSString stringWithFormat:@"无线缓冲 %@ %ld 毫秒",name,(long)delay];
-    f.fader.toolTip=@"从下到上 · 闪电 275 ms，耳机 305 ms，沙漏 520 ms。滚轮一格换一档，双击回中间。";
+    f.fader.toolTip=@"从左到右 · 闪电 305 ms，耳机 380 ms，沙漏 520 ms。点按切换，滚轮一格换一档。";
     f.lcd.toolTip=[NSString stringWithFormat:@"%@ · 缓冲 %ld 毫秒，实际出声还要加上处理时间",name,(long)delay];
 }
 -(void)setLeadPosition:(NSInteger)n{
-    NSInteger next=n<=0?275:n>=2?520:305;
+    NSInteger next=BufferPresets::at(n);
     [self syncValue:out[0].fader n:std::clamp<NSInteger>(n,0,2)];
     if(delay==next)return;
     delay=next;[self displayLead];
@@ -649,9 +679,58 @@ struct PanelMain {
     [self add:m title:@"停止分流，恢复原输出" icon:@"stop.circle" action:@selector(stopAll:) value:nil].enabled=[self on];
     [self add:m title:@"退出 LSX Deck" icon:nil action:@selector(quit:) value:nil].keyEquivalent=@"q";
 }
+-(void)reflectPlayer:(BOOL)open active:(BOOL)active{
+    NSString *state=open?(active?@"播放中":@"已暂停"):@"未打开";
+    if(![playerState.stringValue isEqual:state])playerState.stringValue=state;
+    [tape[1] updatePlayback:open&&active];
+}
+-(void)nowPlaying{
+#ifndef MIXER_PROOF
+    BOOL open=Transport::player()!=nil;
+    [self reflectPlayer:open active:open&&Transport::playing(Audio::processes())];
+#endif
+}
+-(void)feedback:(NSString*)s{
+    tapeMessage=s;tapeMessageUntil=NSDate.timeIntervalSinceReferenceDate+5;
+    [self indicators];
+}
+-(void)transport:(TapeKey*)key{
+#ifndef MIXER_PROOF
+    if(quitting||tapeBusy)return;
+    NSInteger tag=key.tag;
+    NSRunningApplication *app=Transport::player();
+    if(!app){
+        NSURL *url=[NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:cloudID];
+        if(!tag&&url){
+            [self feedback:@"正在打开网易云，打开后再按播放"];
+            [NSWorkspace.sharedWorkspace openApplicationAtURL:url configuration:[NSWorkspaceOpenConfiguration configuration] completionHandler:^(NSRunningApplication *running,NSError *error){
+                dispatch_async(dispatch_get_main_queue(),^{[self nowPlaying];if(error)[self feedback:@"无法打开网易云音乐"];});
+            }];
+        }else [self feedback:@"请先打开网易云音乐"];
+        return;
+    }
+    if(!Transport::permitted(YES)){
+        [self feedback:@"请在辅助功能中允许 LSX Deck"];return;
+    }
+    tapeBusy=YES;[self feedback:nil];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        @autoreleasepool{
+            NSString *message=Transport::send(app,tag);
+            dispatch_async(dispatch_get_main_queue(),^{
+                if(self->quitting)return;
+                if(message)[self feedback:message];
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW,200*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+                    self->tapeBusy=NO;
+                    if(!self->quitting)[self nowPlaying];
+                });
+            });
+        }
+    });
+#endif
+}
 -(void)show:(id)sender{
     if(!win)return;
-    available=Audio::outputs();[self drawState];[remote refresh];
+    available=Audio::outputs();[self drawState];[remote refresh];[self nowPlaying];
     [NSApp activateIgnoringOtherApps:YES];[win makeKeyAndOrderFront:nil];
 }
 -(BOOL)applicationShouldHandleReopen:(NSApplication*)app hasVisibleWindows:(BOOL)visible{[self show:nil];return YES;}
@@ -714,6 +793,7 @@ struct PanelMain {
         nextCheck=now+1.;
         if(visible||link||[self on]||menuOpen)[self watchRoutes];
         if(visible||menuOpen)[self updateSpeaker];
+        if(visible)[self nowPlaying];
         double interval=visible?1./30.:.25;
         if(fabs(tick.timeInterval-interval)>.0001){
             [tick invalidate];

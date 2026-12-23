@@ -22,10 +22,23 @@
 -(void)prove{
     [self startRemote];remote->good=YES;remote->current=34;remote->maximum=100;remote->message=nil;
     remote->lastSeen=NSDate.timeIntervalSinceReferenceDate;remote->input=@"wifi";
-    strips=[NSMutableArray new];[self ensure:cloudID];[self ensure:resolveID];systemStrip=[[Strip alloc]initWithKey:@"*"];systemStrip->name=@"整机";delay=305;
+    strips=[NSMutableArray new];[self ensure:cloudID];[self ensure:resolveID];systemStrip=[[Strip alloc]initWithKey:@"*"];systemStrip->name=@"整机";delay=380;
     available=@{@"test":@"显示器"};fallback=@"Mac 扬声器";
     [self buildWindow];[self drawState];[self photo:@"idle.png"];
     Strip *music=[self find:cloudID];music->active=YES;
+    assert([tape[0].title isEqual:@"上一首"]&&[tape[1].title isEqual:@"播放"]&&[tape[2].title isEqual:@"下一首"]);
+    assert(Transport::match(-1,@"上一个")&&Transport::match(1,@"下一个")&&Transport::match(0,@"暂停")&&Transport::match(0,@"播放"));
+    assert(!Transport::match(0,@"下一首")&&!Transport::match(-1,@"下一个")&&!Transport::match(1,@"播放")&&!Transport::match(1,nil));
+    assert(!Transport::playing(@[@{@"on":@1,@"main":resolveID},@{@"on":@0,@"main":cloudID}]));
+    assert(Transport::playing(@[@{@"on":@1,@"main":cloudID}]));
+    [self reflectPlayer:YES active:YES];
+    assert(tape[1]->playing&&[tape[1].title isEqual:@"暂停"]);
+    for(auto &key:tape)assert(key.target==self&&key.action==@selector(transport:));
+    for(NSView *v in body.subviews)if(!v.hidden){
+        assert(NSContainsRect(body.bounds,v.frame));
+        for(NSView *u in body.subviews)if(u!=v&&!u.hidden)assert(!NSIntersectsRect(u.frame,v.frame));
+    }
+    fprintf(stderr,"PASS transport titles, playback indicator, bundle targeting, routing layout.\n");
     Strip *edit=[self find:resolveID];edit->trim=68;edit->dest=@"test";edit->to=@"显示器";
     link=[[LSXLink alloc] initWithSource:cloudID skip:nil delay:delay gain:1.f];
     link->ready=YES;link->playing=YES;
@@ -59,6 +72,33 @@
         [all mouseDown:localEvent(x,NSEventTypeLeftMouseDown)];
         [all mouseUp:localEvent(x,NSEventTypeLeftMouseUp)];
     };
+    auto press=[&](NSView *v,CGFloat x,NSEventType type){
+        NSPoint pt=[v convertPoint:NSMakePoint(x,16) toView:nil];
+        NSEvent *event=[NSEvent mouseEventWithType:type location:pt modifierFlags:0 timestamp:102 windowNumber:win.windowNumber context:nil eventNumber:2 clickCount:1 pressure:1.];
+        if(type==NSEventTypeLeftMouseDown)[v mouseDown:event];
+        if(type==NSEventTypeLeftMouseDragged)[v mouseDragged:event];
+        if(type==NSEventTypeLeftMouseUp)[v mouseUp:event];
+    };
+    auto keypress=[&](NSView *v,CGFloat x){
+        press(v,x,NSEventTypeLeftMouseDown);press(v,x,NSEventTypeLeftMouseUp);
+    };
+    auto buf=out[0].fader;
+    press(buf,35,NSEventTypeLeftMouseDown);assert(delay==380);
+    press(buf,195,NSEventTypeLeftMouseDragged);assert(delay==380);
+    press(buf,195,NSEventTypeLeftMouseUp);assert(delay==520);
+    keypress(buf,36);assert(delay==305);
+    [self photo:@"lightning.png"];
+    press(buf,101,NSEventTypeLeftMouseDown);
+    press(buf,-7,NSEventTypeLeftMouseUp);assert(delay==305);
+    keypress(buf,110);assert(delay==380);
+    keypress(ch[0].rocker,70);assert(music->active);
+    keypress(ch[0].rocker,15);assert(!music->active);
+    keypress(ch[0].rocker,15);assert(!music->active);
+    keypress(ch[0].rocker,70);assert(music->active);
+    [self reflectPlayer:YES active:NO];
+    assert(!tape[1]->playing&&[tape[1].title isEqual:@"播放"]);
+    [self photo:@"paused.png"];
+    fprintf(stderr,"PASS 3-way buffer press / drag / cancel, channel detent idempotence, play-pause.\n");
     clickSide(78);assert(!full&&music->active);
     clickSide(182);assert(full&&all->routed&&!music->active&&later.enabled);
     link->wanted=@[@"*"];link->source=@"*";[self drawState];[self photo:@"switch-on.png"];
@@ -80,11 +120,11 @@
     page=0;remote->input=@"standby";music->active=NO;[self drawState];[self photo:@"standby.png"];
     [self updateSpeaker];
     TestWheelEvent *event=[TestWheelEvent new];event->delta=-200;
-    [out[0].fader scrollWheel:(NSEvent*)event];assert(out[0].lcd->level==275&&delay==275);
+    [out[0].fader scrollWheel:(NSEvent*)event];assert(out[0].lcd->level==305&&delay==305);
     event->delta=1;
-    [out[0].fader scrollWheel:(NSEvent*)event];assert(delay==305);
+    [out[0].fader scrollWheel:(NSEvent*)event];assert(delay==380);
     [out[0].fader scrollWheel:(NSEvent*)event];assert(delay==520);
-    event->delta=-1;[out[0].fader scrollWheel:(NSEvent*)event];assert(delay==305);
+    event->delta=-1;[out[0].fader scrollWheel:(NSEvent*)event];assert(delay==380);
     [ch[0].knob scrollWheel:(NSEvent*)event];assert(music->trim==99);
     [out[1].fader scrollWheel:(NSEvent*)event];assert(remote->desired==-1);
     remote->input=@"wifi";remote->busy=YES;[self updateSpeaker];
