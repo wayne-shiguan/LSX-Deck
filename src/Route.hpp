@@ -16,6 +16,7 @@ static NSString *niceTitle(NSString *key){
     if(!key.length)return @"未分流";
     if([key isEqual:@"*"])return @"全部声音";
     if([key isEqual:cloudID])return @"网易云音乐";
+    if([key isEqual:@"com.apple.Music"])return @"Apple Music";
     if([key isEqual:checkID])return @"校验音源";
     if([key isEqual:resolveID])return @"DaVinci Resolve";
     return [NSRunningApplication runningApplicationsWithBundleIdentifier:key].firstObject.localizedName?:key;

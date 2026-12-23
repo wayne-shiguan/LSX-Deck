@@ -1,100 +1,114 @@
 #pragma once
-#import <ApplicationServices/ApplicationServices.h>
-
-// The mixer never posts a system media key. Only the active, local NetEase
-// instance and its Control menu are eligible. Audio forwarding is independent.
+#include "AppleMusic.hpp"
 namespace Transport {
-static NSRunningApplication *player(){
-    for(NSRunningApplication *p in [NSRunningApplication runningApplicationsWithBundleIdentifier:cloudID])
+static NSRunningApplication *player(unsigned source){
+    NSString *bid=bundle(source);if(!bid.length)return nil;
+    for(NSRunningApplication *p in [NSRunningApplication runningApplicationsWithBundleIdentifier:bid])
         if(!p.terminated&&p.activationPolicy==NSApplicationActivationPolicyRegular)return p;
     return nil;
 }
-static bool playing(NSArray<NSDictionary*> *outputs){
+static bool sending(unsigned source,NSArray<NSDictionary*> *outputs){
     for(NSDictionary *row in outputs)
-        if([row[@"on"] boolValue]&&(Audio::childOf(row[@"main"],cloudID)||Audio::childOf(row[@"bundle"],cloudID)))return true;
+        if([row[@"on"] boolValue]&&(Audio::childOf(row[@"main"],bundle(source))||Audio::childOf(row[@"bundle"],bundle(source))))return true;
     return false;
-}
-static bool match(NSInteger tag,NSString *s){
-    if(![s isKindOfClass:NSString.class])return false;
-    if(tag==0)return [@[@"播放",@"暂停",@"播放/暂停",@"播放／暂停",@"Play",@"Pause",@"Play/Pause"] containsObject:s];
-    if(tag<0)return [@[@"上一个",@"上一首",@"Previous",@"Previous Track"] containsObject:s];
-    return [@[@"下一个",@"下一首",@"Next",@"Next Track"] containsObject:s];
 }
 static id attribute(id target,CFStringRef key){
     if(!target||CFGetTypeID((__bridge CFTypeRef)target)!=AXUIElementGetTypeID())return nil;
-    CFTypeRef result=nullptr;
-    if(AXUIElementCopyAttributeValue((__bridge AXUIElementRef)target,key,&result)!=kAXErrorSuccess)return nil;
-    return CFBridgingRelease(result);
+    CFTypeRef value=nullptr;
+    if(AXUIElementCopyAttributeValue((__bridge AXUIElementRef)target,key,&value)!=kAXErrorSuccess)return nil;
+    return CFBridgingRelease(value);
 }
 static NSArray *children(id item){
-    id a=attribute(item,kAXChildrenAttribute);
-    return [a isKindOfClass:NSArray.class]?a:@[];
+    id result=attribute(item,kAXChildrenAttribute);
+    return [result isKindOfClass:NSArray.class]?result:@[];
 }
-static id findMenu(id application){
-    id bar=attribute(application,kAXMenuBarAttribute);
-    for(id menu in children(bar)){
-        NSString *name=attribute(menu,kAXTitleAttribute);
-        if(name&&[@[@"控制",@"Controls",@"Control",@"Playback"] containsObject:name]){
-            for(id child in children(menu))if([attribute(child,kAXRoleAttribute) isEqual:@"AXMenu"])return child;
-        }
+static id findMenu(id app){
+    for(id v in children(attribute(app,kAXMenuBarAttribute))){
+        NSString *name=attribute(v,kAXTitleAttribute);
+        if(name&&[@[@"控制",@"Controls",@"Control",@"Playback"] containsObject:name])
+            for(id menu in children(v))if([attribute(menu,kAXRoleAttribute) isEqual:@"AXMenu"])return menu;
     }
     return nil;
 }
-static bool permitted(BOOL ask){
-    if(!ask)return AXIsProcessTrusted();
+static bool requestAccess(NSRunningApplication *target,unsigned source){
+    if(!target||target.terminated||![target.bundleIdentifier isEqual:bundle(source)])return false;
+    if(source==Apple)return MusicClient(target).permitted(true);
+    if(source!=Cloud)return false;
     NSDictionary *opts=@{(__bridge NSString*)kAXTrustedCheckOptionPrompt:@YES};
     return AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)opts);
 }
-struct Snapshot {
-    int state=-1;     // -1 unknown, 0 paused, 1 playing
-    int known=0, enabled=0;
-};
-static int stateForTitle(NSString *s){
-    if([s isEqual:@"播放"]||[s isEqual:@"Play"])return 0;
-    if([s isEqual:@"暂停"]||[s isEqual:@"Pause"])return 1;
-    return -1;
-}
-static int indexOf(NSString *s){
-    for(int i=0;i<3;i++)if(match(i-1,s))return i;
-    return -1;
-}
-// Read the three available commands in one pass. An empty audio stream can
-// stay open for seconds after Pause, so prefer the player's own Play/Pause
-// menu item. No window, queue, track, account or other application is read.
-// Only an explicit mouse/keyboard action supplies a command to execute.
-static NSString *inspect(NSRunningApplication *target,Snapshot &snapshot,NSInteger requested=-1){
-    if(!target||target.terminated||![target.bundleIdentifier isEqual:cloudID])return @"请先打开网易云音乐";
-    if(!permitted(NO))return @"请在辅助功能中允许 LSX Deck";
-    id application=CFBridgingRelease(AXUIElementCreateApplication(target.processIdentifier));
-    AXUIElementSetMessagingTimeout((__bridge AXUIElementRef)application,.45);
-    id menu=findMenu(application);
-    if(!menu)return @"未找到网易云的「控制」菜单";
-    id selected=nil;
-    for(id command in children(menu)){
-        NSString *title=attribute(command,kAXTitleAttribute);
-        int i=indexOf(title);if(i<0)continue;
-        if(![attribute(command,kAXRoleAttribute) isEqual:@"AXMenuItem"])continue;
-        if(i==requested&&selected)return @"网易云中有重名指令，未发送";
-        if(i==1)snapshot.state=stateForTitle(title);
-        NSNumber *enabled=attribute(command,kAXEnabledAttribute);
-        if(enabled){
-            snapshot.known|=1<<i;
-            if(enabled.boolValue)snapshot.enabled|=1<<i;
-        }
-        if(i==requested)selected=command;
+struct NativeMenu {
+    id items[keyCount]{};
+    Entry entries[keyCount]{};
+    bool duplicate[keyCount]{};
+    Snapshot info;
+    static bool marked(id item){
+        id mark=attribute(item,kAXMenuItemMarkCharAttribute);
+        return [mark isKindOfClass:NSString.class]&&[mark length]>0;
     }
-    if(requested==-1)return nil;
-    if(!selected||requested<0||requested>2)return @"网易云当前没有这个播放指令";
-    if(!(snapshot.enabled&(1<<requested)))return @"网易云暂时不能执行这个操作";
-    if(target.terminated)return @"网易云音乐已退出";
-    AXUIElementSetMessagingTimeout((__bridge AXUIElementRef)selected,.65);
-    // At most one AXPress per physical click. Never repeat on ambiguous timeout.
-    auto outcome=AXUIElementPerformAction((__bridge AXUIElementRef)selected,kAXPressAction);
-    if(outcome==kAXErrorSuccess){
-        if(requested==1&&snapshot.state>=0)snapshot.state=1-snapshot.state;
+    bool load(NSRunningApplication *target){
+        if(!target||target.terminated||![target.bundleIdentifier isEqual:bundle(Cloud)]||!AXIsProcessTrusted())return false;
+        info.access=true;
+        id app=CFBridgingRelease(AXUIElementCreateApplication(target.processIdentifier));
+        AXUIElementSetMessagingTimeout((__bridge AXUIElementRef)app,.45);
+        id menu=findMenu(app);if(!menu)return false;
+        for(id item in children(menu)){
+            Entry kind=command(attribute(item,kAXTitleAttribute));
+            int i=slot(kind);if(i<0)continue;
+            if(![attribute(item,kAXRoleAttribute) isEqual:@"AXMenuItem"])continue;
+            if(items[i]){duplicate[i]=true;continue;}
+            items[i]=item;entries[i]=kind;
+        }
+        for(int i=0;i<keyCount;i++)if(items[i]&&!duplicate[i]){
+            observe(info,entries[i],[attribute(items[i],kAXEnabledAttribute) boolValue],marked(items[i]));
+        }
+        if(info.state!=1)info.reject=false; // only advance a playing source
+        return true;
+    }
+    bool press(int i)const{
+        if(i<0||i>=keyCount||!items[i]||duplicate[i])return false;
+        // Refresh the native title right at dispatch. Never toggle off a
+        // checkmark or press an item that has changed its meaning.
+        id item=items[i];
+        if(command(attribute(item,kAXTitleAttribute))!=entries[i]||![attribute(item,kAXEnabledAttribute) boolValue])return false;
+        if((i==Love||i==Reject)&&marked(item))return false;
+        if(i==Love&&entries[i]!=Entry::Like)return false;
+        if(i==Reject&&entries[i]!=Entry::Negative&&entries[i]!=Entry::NegativeAndSkip)return false;
+        auto ref=(__bridge AXUIElementRef)item;
+        AXUIElementSetMessagingTimeout(ref,.7);
+        return AXUIElementPerformAction(ref,kAXPressAction)==kAXErrorSuccess;
+    }
+};
+static NSString *perform(NSRunningApplication *target,unsigned source,Snapshot &s,Action action,
+                         const Snapshot &displayed,const Guard &guard){
+    if(!target||target.terminated||![target.bundleIdentifier isEqual:bundle(source)])return changed;
+    if(source==Apple)return MusicClient(target).perform(s,action,displayed,guard);
+    if(source!=Cloud)return unsupported;
+    NativeMenu menu;bool loaded=menu.load(target);s=menu.info;
+    if(!loaded)return s.access?@"网易云暂未提供控制菜单":@"请在辅助功能中允许 LSX Deck";
+    if(action==Inspect)return nil;
+    if(!guard()||target.terminated)return changed;
+    if(action==Love&&s.liked==1)return @"这首歌已收藏";
+    if(!s.available(action))return unsupported;
+    if(!menu.press(action))return unconfirmed;
+    if(playbackKey(action)){
+        if(action==Toggle&&s.state>=0)s.state=1-s.state;
+        if(action!=Toggle){s.heart=s.reject=false;s.liked=s.negative=-1;}
         return nil;
     }
-    if(outcome==kAXErrorAPIDisabled)return @"请在辅助功能中允许 LSX Deck";
-    return @"网易云没有确认指令，请检查播放状态";
+    if(action==Reject&&s.combined)return applyMenuFeedback(menu.info,s,guard,[](Action){return false;});
+    for(int i=0;i<4;i++){
+        [NSThread sleepForTimeInterval:i?.18:.12];
+        if(!guard()||target.terminated)return changed;
+        NativeMenu after;
+        if(!after.load(target))continue;
+        s=after.info;
+        if(action==Love){
+            if(s.liked==1)return favorite;
+        }else if(s.negative==1){
+            return applyMenuFeedback(menu.info,s,guard,[&](Action a){return after.press(a);});
+        }
+    }
+    return action==Love?@"已发送收藏，等待网易云确认":noReceipt;
 }
-}
+} // namespace Transport

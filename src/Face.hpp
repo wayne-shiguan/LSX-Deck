@@ -58,6 +58,7 @@ static void screw(CGFloat x,CGFloat y,BOOL slope){
 }
 static NSString *compactName(NSString *name){
     if([name isEqual:@"网易云音乐"])return @"网易云";
+    if([name isEqual:@"Apple Music"])return @"音乐";
     if([name isEqual:@"DaVinci Resolve"])return @"达芬奇";
     if([name hasPrefix:@"MacBook Pro"])return @"内置";
 
@@ -94,7 +95,6 @@ static NSString *compactName(NSString *name){
     engrave(15,160,319,.85);engrave(340,128,1,226);
     typeIn(@"音箱音量",R(341,128,111,21),12.5,kText,NSFontWeightBold);
     engrave(15,359,436,.9);
-    typeIn(@"网易云音乐",R(19,362,100,20),12,kText,NSFontWeightBold,NSTextAlignmentLeft);
     engrave(225,366,1,58);
     typeIn(@"无线缓冲",R(239,362,100,20),12,kText,NSFontWeightBold,NSTextAlignmentLeft);
     engrave(15,431,436,.9);

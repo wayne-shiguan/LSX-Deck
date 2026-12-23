@@ -1,4 +1,5 @@
 #pragma once
+#include "PlayerPolicy.hpp"
 // AppKit, point coordinates, flipped view. These visual controls have no audio side effects.
 static void transportIcon(NSString *name,CGFloat cx,CGFloat cy,CGFloat extent,int color){
     NSImage *im=[NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
@@ -58,22 +59,25 @@ static void threePresetRocker(NSRect b,NSInteger current,BOOL pressing,NSInteger
 }
 @interface TapeKey:NSButton {
 @public
-    BOOL playing;
+    BOOL playing,liked;
 }
--(void)updatePlayback:(BOOL)active;
+-(void)player:(NSString*)name active:(BOOL)active liked:(BOOL)saved enabled:(BOOL)can hint:(NSString*)reason;
 @end
 @implementation TapeKey
 -(BOOL)isFlipped{return YES;}
 -(BOOL)acceptsFirstMouse:(NSEvent*)e{return YES;}
--(void)updatePlayback:(BOOL)active{
-    if(playing==active&&self.title.length)return;
-    playing=active;
-    self.title=self.tag<0?@"上一首":self.tag>0?@"下一首":playing?@"暂停":@"播放";
-    self.accessibilityLabel=[@"网易云音乐 · " stringByAppendingString:self.title];
-    self.toolTip=self.accessibilityLabel;self.needsDisplay=YES;
+-(void)player:(NSString*)name active:(BOOL)active liked:(BOOL)saved enabled:(BOOL)can hint:(NSString*)reason{
+    using namespace Transport;
+    NSString *action=self.tag==Reject?@"不喜欢并下一首":self.tag==Previous?@"上一首":
+        self.tag==Next?@"下一首":self.tag==Love?(saved?@"已收藏":@"收藏"):(active?@"暂停":@"播放");
+    NSString *desc=[NSString stringWithFormat:@"%@ · %@",name,action];
+    if(playing==active&&liked==saved&&self.enabled==can&&[self.accessibilityLabel isEqual:desc]&&[self.toolTip isEqual:reason])return;
+    playing=active;liked=saved;self.enabled=can;self.title=action;
+    self.accessibilityLabel=desc;self.toolTip=reason;self.needsDisplay=YES;
 }
 -(void)drawRect:(NSRect)dirty{
-    NSRect b=self.bounds;BOOL center=self.tag==0;BOOL down=self.highlighted;
+    using namespace Transport;
+    NSRect b=self.bounds;BOOL center=self.tag==Toggle;BOOL down=self.highlighted;
     CGFloat w=NSWidth(b),h=NSHeight(b),depth=down?3.7:0;
     keyBase(inset(b,1.35));
     fill(R(3.5,5,w-7,h-9),0x222628,3.8);
@@ -82,15 +86,22 @@ static void threePresetRocker(NSRect b,NSInteger current,BOOL pressing,NSInteger
     grad(face,3.7,center?0x52595b:0xf9faf7,center?0x232729:0xbdc2c2);
     edge(face,0xffffff,3.6,.75,center?.33:.88);
     seg(7,NSMinY(face)+1, w-7,NSMinY(face)+1,0xffffff,.65,center?.26:.86);
-    NSString *pic=self.tag<0?@"backward.end.fill":self.tag>0?@"forward.end.fill":playing?@"pause.fill":@"play.fill";
-    int hue=center?(playing?kIce:kGold):kDark;
-    if(center){
+    BOOL heart=self.tag==Love,lit=heart&&liked;
+    NSString *pic=self.tag==Reject?@"trash":self.tag==Previous?@"backward.end.fill":
+        self.tag==Next?@"forward.end.fill":heart?(lit?@"heart.fill":@"heart"):(playing?@"pause.fill":@"play.fill");
+    int hue=center?(playing?kIce:kGold):lit?(isAmber()?0xff8d61:0xe63441):kDark;
+    if(!self.enabled&&!lit)hue=center?0x999e9e:0x808688;
+    if(center&&self.enabled){
         [NSGraphicsContext saveGraphicsState];
         NSShadow *s=[NSShadow new];s.shadowColor=ink(hue,.5);s.shadowOffset=NSZeroSize;s.shadowBlurRadius=4;[s set];
     }
-    transportIcon(pic,NSMidX(face)+(center&&!playing?.75:0),NSMidY(face),center?18.5:17,hue);
-    if(center)[NSGraphicsContext restoreGraphicsState];
+    if(lit&&isAmber()){
+        // Amber lens over a dark contour, consistent with the single-accent finish.
+        transportIcon(@"heart.fill",NSMidX(face),NSMidY(face),22,0x6f7172);
+    }
+    transportIcon(pic,NSMidX(face)+(center&&!playing?.75:0),NSMidY(face),heart?19.5:center?18.5:17.5,hue);
+    if(center&&self.enabled)[NSGraphicsContext restoreGraphicsState];
     if(down)fill(face,0x111313,3.5,.13);
-    if(!self.enabled)fill(face,0x999d9c,3.5,.53);
+    if(!self.enabled&&!lit)fill(face,0x949998,3.5,.29);
 }
 @end

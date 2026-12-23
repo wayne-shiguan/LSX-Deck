@@ -28,7 +28,7 @@ static NSString *outputName(NSString *v){
 }
 static NSArray *apps(){
     NSMutableDictionary *out=[NSMutableDictionary new];
-    out[cloudID]=@"网易云音乐";out[resolveID]=@"DaVinci Resolve";
+    out[cloudID]=@"网易云音乐";out[resolveID]=@"DaVinci Resolve";out[@"com.apple.Music"]=@"Apple Music";
     for(NSRunningApplication *v in NSWorkspace.sharedWorkspace.runningApplications){
         if(!v.bundleIdentifier.length||v.activationPolicy!=NSApplicationActivationPolicyRegular||[v.bundleIdentifier hasPrefix:@"io.github.lsxdeck.LSX"]||[v.bundleIdentifier isEqual:@"com.apple.finder"])continue;
         out[v.bundleIdentifier]=v.localizedName?:v.bundleIdentifier;
@@ -93,8 +93,16 @@ struct PanelMain {
     AllSoundsSwitch *all;
     DeviceButton *power,*earlier,*later,*monitorButton,*skinButton;
     NSTextField *paging,*hint,*playerState;
-    TapeKey *tape[3];
+    TapeKey *tape[Transport::keyCount];
     BOOL tapeBusy,readingPlayer;
+    NSButton *playerTitle;
+    DeviceButton *allowPlayer;
+    unsigned transportSource,selectedSource,recentSource;
+    pid_t sourcePID;
+    Transport::Routes playerRoutes;
+    Transport::Snapshot transportInfo;
+    double lastRating;
+    LSXLink *representedLink;
     NSUInteger playerGeneration;
     NSString *tapeMessage;
     double tapeMessageUntil;
@@ -118,6 +126,7 @@ struct PanelMain {
     double nextCheck;
 }
 -(void)drawState;
+-(void)nowPlaying;
 -(void)sync:(BOOL)force;
 -(void)updateSpeaker;
 @end
@@ -174,14 +183,21 @@ struct PanelMain {
     auto &master=out[1];
     master.lcd=[[Display alloc] initWithFrame:R(352,152,90,38)];master.lcd->amber=YES;[body addSubview:master.lcd];
     master.fader=[self level:R(359,192,81,164) label:@"音箱音量" tag:1 action:@selector(slide:) rotary:NO hardware:YES];
-    // Transport and buffer are independent rows of three tactile controls.
-    playerState=caption(body,@"未打开",R(120,365,92,17),11.5);
+    // Keep transport actions together. Feedback keys flank the three playback keys.
+    playerTitle=[NSButton buttonWithTitle:@"播放控制" target:self action:@selector(choosePlayer:)];
+    playerTitle.frame=R(16,362,117,20);playerTitle.bordered=NO;playerTitle.alignment=NSTextAlignmentLeft;
+    playerTitle.font=[NSFont systemFontOfSize:12 weight:NSFontWeightBold];
+    [body addSubview:playerTitle];
+    allowPlayer=[self button:SwitchKind::key rect:R(136,360,80,23) label:@"允许控制" action:@selector(authorizePlayer:) tag:0];
+    allowPlayer.hidden=YES;
+    playerState=caption(body,@"等待音源",R(136,365,76,17),11.5);
     playerState.alignment=NSTextAlignmentRight;
-    for(int i=0;i<3;i++){
-        const CGFloat x[]={14,77,155},w[]={62,77,62};
+    for(int i=0;i<Transport::keyCount;i++){
+        const CGFloat x[]={13,53,92,140,179},w[]={38,39,48,39,38};
         auto *t=[[TapeKey alloc]initWithFrame:R(x[i],383,w[i],43)];
-        tape[i]=t;t.bordered=NO;t.title=@"";t.buttonType=NSButtonTypeMomentaryPushIn;t.tag=i-1;
-        t.target=self;t.action=@selector(transport:);[t updatePlayback:NO];[body addSubview:t];
+        tape[i]=t;t.bordered=NO;t.title=@"";t.buttonType=NSButtonTypeMomentaryPushIn;t.tag=i;
+        t.target=self;t.action=@selector(transport:);
+        [t player:@"播放控制" active:NO liked:NO enabled:NO hint:@"请先打开音乐通道"];[body addSubview:t];
     }
     auto &timing=out[0];
     timing.lcd=[[Display alloc] initWithFrame:R(379,361,72,22)];timing.lcd->milliseconds=YES;[body addSubview:timing.lcd];
@@ -376,6 +392,9 @@ struct PanelMain {
     [all reflect:full];
     [self displayLead];
     [self updateSpeaker];[self indicators];
+#ifndef MIXER_PROOF
+    [self nowPlaying];
+#endif
 }
 
 -(void)displayLead{
@@ -581,7 +600,7 @@ struct PanelMain {
         if([v isKindOfClass:NSTextField.class])((NSTextField*)v).textColor=ink(kText);
         v.needsDisplay=YES;
     }
-    hint.textColor=ink(0x384242);body.needsDisplay=YES;
+    hint.textColor=ink(0x384242);playerTitle.contentTintColor=ink(kText);body.needsDisplay=YES;
     menuPane.needsDisplay=YES;
     for(NSView *v in menuPane.subviews)v.needsDisplay=YES;
     if(remote&&item){[self updateSpeaker];[self indicators];}
@@ -680,89 +699,11 @@ struct PanelMain {
     [self add:m title:@"停止分流，恢复原输出" icon:@"stop.circle" action:@selector(stopAll:) value:nil].enabled=[self on];
     [self add:m title:@"退出 LSX Deck" icon:nil action:@selector(quit:) value:nil].keyEquivalent=@"q";
 }
--(void)reflectPlayer:(BOOL)open active:(BOOL)active{
-    NSString *state=open?(active?@"播放中":@"已暂停"):@"未打开";
-    if(![playerState.stringValue isEqual:state])playerState.stringValue=state;
-    [tape[1] updatePlayback:open&&active];
-}
--(void)nowPlaying{
-#ifndef MIXER_PROOF
-    if(tapeBusy||readingPlayer||quitting)return;
-    NSRunningApplication *app=Transport::player();
-    if(!app){
-        playerGeneration++;
-        [self reflectPlayer:NO active:NO];
-        for(auto &key:tape)key.enabled=YES;
-        return;
-    }
-    if(!Transport::permitted(NO)){
-        [self reflectPlayer:YES active:Transport::playing(Audio::processes())];
-        for(auto &key:tape)key.enabled=YES;
-        return;
-    }
-    readingPlayer=YES;
-    NSUInteger generation=playerGeneration;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
-        @autoreleasepool{
-            Transport::Snapshot info;
-            Transport::inspect(app,info);
-            dispatch_async(dispatch_get_main_queue(),^{
-                self->readingPlayer=NO;
-                if(self->quitting||generation!=self->playerGeneration||self->tapeBusy||app.terminated)return;
-                [self reflectPlayer:YES active:info.state>=0?info.state==1:Transport::playing(Audio::processes())];
-                for(int i=0;i<3;i++){
-                    BOOL canPress=!(info.known&(1<<i))||(info.enabled&(1<<i));
-                    if(self->tape[i].enabled!=canPress)self->tape[i].enabled=canPress;
-                }
-            });
-        }
-    });
-#endif
-}
--(void)feedback:(NSString*)s{
-    tapeMessage=s;tapeMessageUntil=NSDate.timeIntervalSinceReferenceDate+5;
-    [self indicators];
-}
--(void)transport:(TapeKey*)key{
-#ifndef MIXER_PROOF
-    if(quitting||tapeBusy)return;
-    NSInteger tag=key.tag;
-    NSRunningApplication *app=Transport::player();
-    if(!app){
-        NSURL *url=[NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:cloudID];
-        if(!tag&&url){
-            [self feedback:@"正在打开网易云，打开后再按播放"];
-            [NSWorkspace.sharedWorkspace openApplicationAtURL:url configuration:[NSWorkspaceOpenConfiguration configuration] completionHandler:^(NSRunningApplication *,NSError *error){
-                dispatch_async(dispatch_get_main_queue(),^{[self nowPlaying];if(error)[self feedback:@"无法打开网易云音乐"];});
-            }];
-        }else [self feedback:@"请先打开网易云音乐"];
-        return;
-    }
-    if(!Transport::permitted(YES)){
-        [self feedback:@"请在辅助功能中允许 LSX Deck"];return;
-    }
-    playerGeneration++;tapeBusy=YES;[self feedback:nil];
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
-        @autoreleasepool{
-            Transport::Snapshot info;
-            NSString *message=Transport::inspect(app,info,tag+1);
-            dispatch_async(dispatch_get_main_queue(),^{
-                if(self->quitting)return;
-                if(message)[self feedback:message];
-                else if(!tag&&info.state>=0)[self reflectPlayer:YES active:info.state==1];
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW,200*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-                    self->tapeBusy=NO;
-                    if(!self->quitting)[self nowPlaying];
-                });
-            });
-        }
-    });
-#endif
-}
+#include "PlayerPanel.inc"
 -(void)show:(id)sender{
     if(!win)return;
-    available=Audio::outputs();[self drawState];[remote refresh];[self nowPlaying];
-    [NSApp activateIgnoringOtherApps:YES];[win makeKeyAndOrderFront:nil];
+    available=Audio::outputs();[self drawState];[remote refresh];
+    [NSApp activateIgnoringOtherApps:YES];[win makeKeyAndOrderFront:nil];[self nowPlaying];
 }
 -(BOOL)applicationShouldHandleReopen:(NSApplication*)app hasVisibleWindows:(BOOL)visible{[self show:nil];return YES;}
 -(void)quit:(id)sender{[NSApp terminate:nil];}

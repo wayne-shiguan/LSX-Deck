@@ -29,12 +29,13 @@ def app(root,display,name,ident,src,more):
     exe.parent.mkdir(exist_ok=True,parents=True)
     call('/usr/bin/clang++','-std=c++17','-O2','-fobjc-arc','-mmacosx-version-min=26.0','-framework','Cocoa','-framework','ApplicationServices','-framework','CoreAudio','-framework','AVFoundation',src,'-o',exe)
     meta=dict(CFBundleDisplayName=display,CFBundleName=display,CFBundleExecutable=name,CFBundleIdentifier=ident,CFBundleVersion='1',CFBundleShortVersionString='1.0',CFBundlePackageType='APPL',LSMinimumSystemVersion='26.0',LSUIElement=True,NSHighResolutionCapable=True,NSPrincipalClass='NSApplication',**more)
-    if name=='LSXDeck':meta.update(CFBundleVersion='31',CFBundleShortVersionString='3.0.1')
+    if name=='LSXDeck':meta.update(CFBundleVersion='32',CFBundleShortVersionString='3.1.0')
     (con/'Info.plist').write_bytes(plistlib.dumps(meta))
 app(marker,'LSX Marker','LSXMarker','io.github.lsxdeck.LSXMarker','checks/Source.mm',{})
 sign(marker)
 app(main,'LSX Deck','LSXDeck','io.github.lsxdeck.LSXDeck','src/Deck.mm',dict(
     CFBundleIconFile='LSX.icns',
+    NSAppleEventsUsageDescription='仅控制你送往音箱的「音乐」App，读取当前曲目的收藏状态，在按键时播放、暂停、切歌、收藏或减少推荐。',
     NSAudioCaptureUsageDescription='把你选中的应用声音送到这对 KEF 或本机耳机。只在本机分流，不采集画面，不保存录音。',
     NSLocalNetworkUsageDescription='在局域网连接 LSX II，读取和调节音箱音量，播放你指定的声音。',
     NSBonjourServices=['_airplay._tcp','_raop._tcp']))
