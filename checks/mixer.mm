@@ -23,6 +23,25 @@ int main(){@autoreleasepool{
     m.packet(b,out);assert(out[702]==0&&out[703]==0);
     b->tracks.clear();lr=m.packet(b,out);assert(!lr.l&&!lr.r);
     puts("PASS stereo mix, 2 independent trims, master, overload protection, silence");
+    // Preserve ordered audio when the host wakes late, then explicitly
+    // discard all pre-reconnect data so old sound cannot escape on resume.
+    auto stream=tone(@"catchup",.25f,.25f,1);
+    Pair frames[352];auto &q=stream->q;
+    assert(q.pull(frames,352));double cursor=q.cursor;
+    float values[352];std::fill_n(values,352,.25f);
+    for(int i=0;i<14;i++)q.put(values,values,352,1);
+    for(int i=0;i<14;i++){
+        assert(q.pull(frames,352,(13-i)*8));
+        assert(std::abs(frames[351].l-.25)<.0001);
+    }
+    assert(!q.holes&&!q.trims&&fabs(q.cursor-cursor-14*352)<1.);
+    for(int i=0;i<240;i++)q.put(values,values,352,1);
+    assert(q.overruns>0);q.discardBuffered();
+    assert(!q.pull(frames,352)&&frames[351].l==0&&q.overruns==0);
+    std::fill_n(values,352,-.35f);
+    for(int i=0;i<4;i++)q.put(values,values,352,1);
+    assert(q.pull(frames,352)&&std::abs(frames[351].l+.35)<.0001);
+    puts("PASS 14 buffered blocks caught up without trimming, pre-reconnect frames discarded");
     Bridge bridge;
     bridge.push({.5,.3},100);bridge.push({.2,.8},110);bridge.push({.42,.4},449);
     assert(bridge.read(339,448).r<.31f);auto r=bridge.read(339,449);

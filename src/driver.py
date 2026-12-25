@@ -6,6 +6,9 @@ from air import Live, N, ZERO, FS, emit, state, resolve
 
 PRESETS=(305,380,520)
 
+def allowed(ms):
+    return type(ms) is int and 305<=ms<=520 and ms%5==0
+
 class Lead:
     """Adjust pull lead without renegotiating the fixed 520 ms receiver clock.
     Shortening waits before the next live pull. Lengthening fills the extra
@@ -27,7 +30,7 @@ class Lead:
             self.active=self.wanted
         return (self.ceiling-self.active)/1000
     def change(self,ms):
-        if ms not in PRESETS:raise ValueError("unexpected latency")
+        if not allowed(ms):raise ValueError("unexpected latency")
         if ms!=self.active:
             self.wanted=ms
             self.settled=False
@@ -41,7 +44,7 @@ class Pull:
         self.count=self.music=self.slow=0
         self.longest=0
         self.run=0
-        self.drop=False
+        self.parent_closed=False
     def __call__(self,pos,when):
         if self.live.stop:return None
         if not self.ready:
@@ -53,7 +56,10 @@ class Pull:
         if timing and not timing.settled:
             timing.settled=True
             emit('preset',ms=timing.active)
-        os.write(1,('?' + str(timing.active) + '\n').encode() if timing else b'?\n')
+        # Tell the mixer how much previously queued audio is still due.
+        behind=max(0,min(180,round((time.monotonic()-when)*1000)))
+        suffix=f" {behind}" if behind>=8 else ""
+        os.write(1,('?' + str(timing.active) + suffix + '\n').encode() if timing else b'?\n')
         length=len(ZERO)+(2 if timing else 0)
         out=bytearray()
         start=time.monotonic()
@@ -63,7 +69,9 @@ class Pull:
                 if time.monotonic()-start>.5:raise TimeoutError('host-unresponsive')
                 continue
             buf=os.read(0,length-len(out))
-            if not buf:return None
+            if not buf:
+                self.parent_closed=True
+                return None
             out.extend(buf)
         if time.monotonic()-start>.006:self.slow+=1
         if timing:
@@ -77,7 +85,7 @@ class Pull:
         else:self.run=0
         if self.count%126==0:
             emit("traffic",audio=self.music,packets=self.count,retries=self.live.ctrl.retried,
-                 late=self.live.blips,slow=self.slow,clock=self.live.clock.count)
+                 late=self.live.blips,recovered=self.live.recovered,slow=self.slow,clock=self.live.clock.count)
         return bytes(out)
 async def connect_checked(first,host,ms,stop,register):
     # A fresh lookup on every attempt. Once SETUP may have taken ownership,
@@ -96,7 +104,7 @@ async def connect_checked(first,host,ms,stop,register):
         except Exception as exc:
             if stop.is_set():return a
             if (str(exc) in ('speaker-busy','wrong-device','lossless-unavailable')
-                or a.owned or a.proto is not None or isinstance(exc,(PermissionError,ValueError))):
+                or getattr(a,'resuming',False) or a.owned or a.proto is not None or isinstance(exc,(PermissionError,ValueError))):
                 raise
             if attempt==3 or time.monotonic()-start>23:raise RuntimeError('offline') from None
             with contextlib.suppress(Exception):await a.close(restore=False)
@@ -105,18 +113,24 @@ async def connect_checked(first,host,ms,stop,register):
                 return a
             except asyncio.TimeoutError:pass
     return a
-async def route(host,ms,steps=False):
+async def route(host,ms,steps=False,resume=False,woke_at=None):
     a=Live(host,max(ms,520))
+    a.resuming=resume
+    if resume and type(woke_at) is int and 0<=woke_at<=100:a.woke_at=woke_at
     loop=asyncio.get_running_loop()
     stop=asyncio.Event()
     def register(live):
         nonlocal a
         a=live
-    def end():
+    interrupted=False
+    def end(watchdog=False):
+        nonlocal interrupted
+        interrupted=watchdog
         stop.set()
         a.stop=True
-    for sig in (signal.SIGINT,signal.SIGTERM):loop.add_signal_handler(sig,end)
-    handle=None
+    loop.add_signal_handler(signal.SIGINT,end,True)
+    loop.add_signal_handler(signal.SIGTERM,end)
+    handle=pull=None
     try:
         emit("connecting")
         await connect_checked(a,host,ms,stop,register)
@@ -136,25 +150,35 @@ async def route(host,ms,steps=False):
                     emit("play-state",playing=(src=='wifi' and play=='playing'))
                     if src!='wifi' or play!='playing':bad+=1
                     else:bad=0
-                    if src not in ('wifi','standby') or bad>=2:
-                        emit("lost");a.stop=True;break
+                    if src!='wifi' or play=='paused':
+                        emit("lost",reason="source-changed");a.stop=True;break
+                    if bad>=3:
+                        emit("lost",reason="connection-lost");a.stop=True;break
                 except Exception:pass
         handle=asyncio.create_task(monitor())
         await a.send(pull)
         emit("end",beats=pull.count,signal=pull.music,longest=pull.longest,slow=pull.slow,**a.stats)
-    except (BrokenPipeError,ConnectionResetError):pass
+    except (BrokenPipeError,ConnectionResetError):
+        if not a.stop:
+            with contextlib.suppress(OSError):emit("failure",reason="connection-lost")
     except Exception as ex:
         if not a.stop:
             key=str(ex)
-            if key not in ('offline','speaker-busy','wrong-device','lossless-unavailable','connection-lost','scheduler-late','host-unresponsive'):key=type(ex).__name__
+            if a.proto is not None and a.beat is None:key='unconfirmed-setup'
+            if key not in ('offline','speaker-busy','wrong-device','lossless-unavailable','source-changed','unconfirmed-setup','connection-lost','scheduler-late','host-unresponsive'):key=type(ex).__name__
             emit("failure",reason=key)
     finally:
         if handle:handle.cancel()
         with contextlib.suppress(Exception):
-            await a.close(restore=True)
+            # The parent may close its pipe just before SIGTERM is delivered.
+            # A watchdog handoff must not send a previously sleeping speaker
+            # back to standby while the replacement driver is connecting.
+            closed=pull is not None and pull.parent_closed
+            await a.close(restore=not interrupted and (stop.is_set() or closed))
 if __name__=='__main__':
     from receiver import HOSTNAME as host
     if not host:emit('failure',reason='no-profile');sys.exit(64)
     delay=int(sys.argv[1])
-    if delay not in PRESETS:sys.exit(64)
-    asyncio.run(route(host,delay,delay in PRESETS and "--steps" in sys.argv))
+    if not allowed(delay):sys.exit(64)
+    woke_at=int(sys.argv[-1]) if len(sys.argv)>2 and sys.argv[-2]=='--woke-at' else None
+    asyncio.run(route(host,delay,"--steps" in sys.argv,"--resume" in sys.argv,woke_at))

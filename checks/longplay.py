@@ -43,4 +43,8 @@ async def test(ms,seconds):
         print('PASS',ms,'ms',seconds,'simulated seconds',wire.sent,'packets',wire.times,'timing updates')
     finally:
         air.time,air.asyncio=original
-for ms in (305,380,520):asyncio.run(test(ms,1800))
+if "--soak" in sys.argv:
+    # Two full days of RTP timestamps, faster than wall time.
+    asyncio.run(test(380,48*3600))
+else:
+    for ms in (305,380,520):asyncio.run(test(ms,1800))

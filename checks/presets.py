@@ -4,6 +4,8 @@ sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"src"))
 import air, driver
 from types import SimpleNamespace as Bag
 assert driver.PRESETS==(305,380,520)
+CHANGES=[305,520,380,520,305,380,305,520,380,340,420]+list(range(305,521,5))+list(range(515,304,-5))+[380]
+assert [n for n in range(0,1000) if driver.allowed(n)]==list(range(305,521,5))
 for bad in (0,80,220,275,300,306,999):
     try:driver.Lead(305).change(bad)
     except ValueError:pass
@@ -22,12 +24,12 @@ class Loopback:
     def write(self,fd,value):
         assert not self.incoming
         got=int(value[1:])
-        assert got in driver.PRESETS
+        assert driver.allowed(got)
         if not self.seen or self.seen[-1]!=got:self.seen.append(got)
         assert abs((101+self.sent*air.N/air.FS+.520-self.clock.instant)*1000-got)<1e-5
         self.ordinal+=1
-        if self.ordinal%127==0 and self.ordinal<=127*9:
-            self.requested=[305,520,380,520,305,380,305,520,380][self.ordinal//127-1]
+        if self.ordinal%127==0 and self.ordinal<=127*len(CHANGES):
+            self.requested=CHANGES[self.ordinal//127-1]
         if self.requested<0:self.requested=got
         self.incoming=self.requested.to_bytes(2,'big')+air.ZERO
         return len(value)
@@ -57,8 +59,8 @@ async def simulate():
     live.ip='test';live.rtsp=Bag(session_id=436);live.rtp0=0xffffa000
     live.release=lead
     pull=driver.Pull(live,3.6,lead)
-    await live.send(pull,20)
+    await live.send(pull,125)
     assert pull.slow==0 and live.blips==0
-    assert wire.seen==[380,305,520,380,520,305,380,305,520,380] and wire.ack==wire.seen[1:]
-    print('PASS nine in-session changes',wire.seen,'|',wire.sent,'packets, continuous sequence, exact lead at each pull,',len(wire.fills),'fill blocks')
+    assert wire.seen==[380]+CHANGES and wire.ack==CHANGES
+    print('PASS',len(wire.ack),'in-session changes across the 44 supported leads','|',wire.sent,'packets, continuous sequence, exact lead at each pull,',len(wire.fills),'fill blocks')
 asyncio.run(simulate())

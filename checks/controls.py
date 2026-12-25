@@ -63,3 +63,91 @@ async def exercise(scenario):
     assert len(seen)==(3 if scenario in ('success','offline') else 1)
     print("PASS connection",scenario,len(seen),"attempt(s)")
 for scenario in ['success','busy','owned','setup','stopped','offline']:asyncio.run(exercise(scenario))
+
+# On reconnect, wait briefly for an old Wi-Fi session to release. Verify a
+# second time after discovery. No SETUP may be sent to an active receiver.
+import air
+async def resume_guard():
+    events=[]
+    class Info:
+        def __init__(self,*args):pass
+        async def info(self):
+            events.append('info')
+            return dict(manufacturer="KEF",model="LSX II",name=air.NAME)
+    async def connect(*args):
+        events.append("connect")
+        return object()
+    air.Session=Info
+    air.http_connect=connect
+    air.resolve=lambda h:"fake"
+    def verify():
+        events.append("allowed")
+        raise RuntimeError("verified")
+    air.StreamContext=verify
+    for states,reason in [
+        (['standby'],'source-changed'),(['aux'],'source-changed'),
+        (['paused'],'source-changed'),(['busy'],'speaker-busy'),
+        (['playing']*5,'speaker-busy'),(['playing','aux'],'source-changed'),
+        (['playing','stopped','idle'],'verified'),
+        (['idle','playing'],'speaker-busy'),(['idle','paused'],'source-changed'),
+        (['stopped','standby'],'source-changed')]:
+        events.clear()
+        replies=iter(states)
+        def read(_):
+            current=next(replies,None)
+            assert current
+            events.append(current)
+            if current in ('aux','standby'):return (current,34,'stopped')
+            return ('wifi',34,current)
+        air.state=read
+        live=air.Live('example',520)
+        live.resuming=True
+        try:await live.start()
+        except RuntimeError as e:assert str(e)==reason,(states,e)
+        else:raise AssertionError('No live session expected')
+        assert ('allowed' in events)==(reason=='verified') and not live.owned and live.proto is None
+        assert ('connect' in events)==any(x in ('idle','stopped') for x in states)
+    print('PASS delayed release, resume before SETUP, busy, paused, input change and standby guards')
+asyncio.run(resume_guard())
+
+async def standby_guard():
+    class Clock:
+        @staticmethod
+        async def sleep(_):pass
+        @staticmethod
+        async def to_thread(f,*a):return f(*a)
+    real=air.asyncio
+    air.asyncio=Clock
+    idle=('wifi',34,'stopped')
+    occupied=('wifi',34,'playing')
+    standby=('standby',34,'stopped')
+    switched=('aux',34,'stopped')
+    edited=('wifi',35,'stopped')
+    paused=('wifi',34,'paused')
+    for queries,old,identity,restore,commands in [
+        ([occupied,idle,idle,standby],34,True,True,1),
+        ([idle,idle,standby],34,True,True,1),
+        ([occupied]*3,34,True,True,0),
+        ([idle,occupied],34,True,True,0),
+        ([idle,edited],34,True,True,0),
+        ([idle,switched],34,True,True,0),
+        ([paused],34,True,True,0),
+        ([idle],None,True,True,0),([idle],34,False,True,0),([idle],34,True,False,0)]:
+        stream=iter(queries)
+        sent=[]
+        air.state=lambda host:next(stream)
+        def device(ip,path,send=False):
+            if not send:
+                assert path=='settings:/deviceName'
+                return {'type':'string_','string_':air.NAME if identity else 'unexpected'}
+            assert path==air.SOURCE
+            sent.append(True)
+        air.kef=device
+        live=air.Live('fixture',520)
+        live.ip='fixture'
+        live.woke_at=old
+        assert await live.released_state(restore)==queries[-1]
+        assert len(sent)==commands
+    air.asyncio=real
+    print('PASS standby on explicit close, settle lag, changed volume, source switch, ownership, handoff and playback guards')
+asyncio.run(standby_guard())

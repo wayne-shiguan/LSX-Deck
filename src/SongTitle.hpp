@@ -32,6 +32,8 @@ static NSString *clean(id raw) {
 // Fit by measured width. Keep grapheme clusters intact, including emoji.
 static inline NSString *fit(NSString *text,NSFont *font,CGFloat width){
     if(!text.length)return @"";
+    if(!font)font=[NSFont systemFontOfSize:13];
+    if(!font)return @"…";
     NSDictionary *attrs=@{NSFontAttributeName:font};
     if([text sizeWithAttributes:attrs].width<=width)return text;
     NSString *end=@"…";

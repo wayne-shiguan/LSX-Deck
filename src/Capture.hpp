@@ -1,4 +1,5 @@
 #pragma once
+#include "Recovery.hpp"
 #import <Cocoa/Cocoa.h>
 #import <CoreAudio/CoreAudio.h>
 #import <CoreAudio/CATapDescription.h>
@@ -107,8 +108,7 @@ struct Capture {
     std::atomic<float> localGain{.65f};
     std::atomic<int> localPeak{0};
     std::atomic<int> stripPeak{0};
-    uint64_t observed=0;
-    int stalls=0;
+    Recovery::Progress progress;
     LiveQueue q;
     ~Capture(){stop();}
     void stop(){

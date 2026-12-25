@@ -67,12 +67,16 @@ struct NativeMenu {
     }
     bool press(int i)const{
         if(i<0||i>=keyCount||!items[i]||duplicate[i])return false;
-        // Refresh the native title right at dispatch. Never toggle off a
-        // checkmark or press an item that has changed its meaning.
+        // The current mark and command must still agree with the shown heart.
+        // A repeat with stale state must never reverse an accepted click.
         id item=items[i];
         if(command(attribute(item,kAXTitleAttribute))!=entries[i]||![attribute(item,kAXEnabledAttribute) boolValue])return false;
-        if((i==Love||i==Reject)&&marked(item))return false;
-        if(i==Love&&entries[i]!=Entry::Like)return false;
+        if(i==Reject&&marked(item))return false;
+        if(i==Love){
+            if(entries[i]!=Entry::Like&&entries[i]!=Entry::Liked)return false;
+            int current=entries[i]==Entry::Liked||marked(item)?1:0;
+            if(current!=info.liked)return false;
+        }
         if(i==Reject&&entries[i]!=Entry::Negative&&entries[i]!=Entry::NegativeAndSkip)return false;
         auto ref=(__bridge AXUIElementRef)item;
         AXUIElementSetMessagingTimeout(ref,.7);
@@ -88,7 +92,7 @@ static NSString *perform(NSRunningApplication *target,unsigned source,Snapshot &
     if(!loaded)return s.access?@"网易云暂未提供控制菜单":@"请在辅助功能中允许 LSX Deck";
     if(action==Inspect)return nil;
     if(!guard()||target.terminated)return changed;
-    if(action==Love&&s.liked==1)return @"这首歌已收藏";
+    if(action==Love&&(!displayed.available(Love)||s.liked!=displayed.liked))return ratingChanged;
     if(!s.available(action))return unsupported;
     if(!menu.press(action))return unconfirmed;
     if(playbackKey(action)){
@@ -104,11 +108,11 @@ static NSString *perform(NSRunningApplication *target,unsigned source,Snapshot &
         if(!after.load(target))continue;
         s=after.info;
         if(action==Love){
-            if(s.liked==1)return favorite;
+            if(s.liked==1-displayed.liked)return s.liked==1?favorite:unfavorite;
         }else if(s.negative==1){
             return applyMenuFeedback(menu.info,s,guard,[&](Action a){return after.press(a);});
         }
     }
-    return action==Love?@"已发送收藏，等待网易云确认":noReceipt;
+    return action==Love?awaitingHeart:noReceipt;
 }
 } // namespace Transport

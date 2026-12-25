@@ -41,10 +41,10 @@ static Descriptor *replyToEvent(OSType family,OSType verb,Descriptor *obj,Descri
     auto owner=[rec descriptorForKeyword:keyAEContainer];
     if(verb==kAESetData){
         assert(owner.descriptorType==typeObjectSpecifier);
-        assert(value.booleanValue&&(code=='pLov'||code=='pHat'));
+        assert(code=='pLov'||(code=='pHat'&&value.booleanValue));
         logbook.push_back(code);
         if(refuse)return nil;
-        if(code=='pLov')loved=true;
+        if(code=='pLov')loved=value.booleanValue;
         if(code=='pHat'){negative=true;if(autoSkip)trackID++;}
         return reply;
     }
@@ -81,7 +81,7 @@ static bool menuEvent(int action){
         case Toggle:playing=!playing;break;
         case Next:trackID++;break;
         case Previous:trackID--;break;
-        case Love:loved=true;break;
+        case Love:loved=!loved;break;
         case Reject:negative=true;if(autoSkip)trackID++;break;
         default:abort();
     }
@@ -112,7 +112,11 @@ int main(){@autoreleasepool{
         click(Toggle,inspect());assert(playing&&logbook.size()==4&&!loved&&!negative);
         reset();
         auto stale=inspect();click(Love,stale);click(Love,stale);click(Reject,stale);
-        assert(trackID==123&&loved&&!negative&&logbook.size()==1&&!inspect().available(Love));
+        assert(trackID==123&&loved&&!negative&&logbook.size()==1&&inspect().available(Love));
+        auto filled=inspect();click(Love,filled);click(Love,filled);
+        assert(!loved&&logbook.size()==2&&playing&&trackID==123&&!negative);
+        click(Toggle,inspect());click(Love,inspect());assert(loved&&!playing);
+        click(Love,inspect());assert(!loved&&!playing&&trackID==123&&!negative);
         reset();
         click(Reject,inspect());assert(!loved&&negative&&trackID==124&&logbook.size()==2);
         reset();
@@ -132,7 +136,7 @@ int main(){@autoreleasepool{
         }else{
             auto before=inspect();trackID++;click(Reject,before);click(Love,before);assert(logbook.empty());
         }
-        printf("PASS %s five control paths, exact menu or event descriptors, one skip, idempotent heart, blocked and stale actions\n",
+        printf("PASS %s five control paths, exact menu or event descriptors, one skip, reversible heart while playing and paused, blocked and stale actions\n",
             kind==Cloud?"NetEase double":"Music double");
     }
 }}

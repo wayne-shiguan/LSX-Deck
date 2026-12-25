@@ -122,13 +122,32 @@ class Live:
         self.blips=0
         self.ping_error=False
         self.maxlate=0.
+        self.recovered=0
+        self.resuming=False
+        self.woke_at=None
         self.count=0
+    async def resume_state(self,checks=1):
+        # An old SETUP can take a moment to leave the receiver. Observe only.
+        # A source change, standby, pause or another active player wins.
+        for i in range(checks):
+            current=await asyncio.to_thread(state,self.ip)
+            src,_,play=current
+            if src!="wifi" or play=="paused":raise RuntimeError("source-changed")
+            if play in ("idle","stopped"):return current
+            if self.stop or play!="playing" or i+1==checks:break
+            await asyncio.sleep(.45)
+            if self.stop:break
+        raise RuntimeError("speaker-busy")
     async def start(self,only_idle=True):
         self.ip=await asyncio.to_thread(resolve,self.host)
-        self.before=await asyncio.to_thread(state,self.ip)
+        self.before=(await self.resume_state(5) if self.resuming
+                     else await asyncio.to_thread(state,self.ip))
         if self.debug:emit("before",status=self.before)
         src,vol,play=self.before
-        if src=="standby":emit("waking")
+        if src=="standby":
+            self.woke_at=vol
+            emit("waking")
+        elif self.woke_at!=vol:self.woke_at=None
         if self.stop:return
         if (only_idle and src not in ("wifi","standby")) or play not in ("stopped","paused","idle"):
             raise RuntimeError('speaker-busy')
@@ -141,6 +160,9 @@ class Live:
         if self.debug:emit('format',stream=d.get('supportedAudioFormatsExtended',{}).get('audioStream',[]))
         if 18 not in d.get("supportedAudioFormatsExtended",{}).get("audioStream",[18]):raise RuntimeError("lossless-unavailable")
         if self.stop:return
+        if self.resuming:
+            await self.resume_state()
+            if self.stop:return
         self.ctx=StreamContext()
         self.ctx.reset()
         self.ctx.latency=self.latency
@@ -175,7 +197,7 @@ class Live:
         self.rtp0=int.from_bytes(os.urandom(4),'big')&0x3fffffff
         # RECORD has started this new session. Do not discard the first media buffer.
         self.beat=asyncio.create_task(self.heartbeat())
-        emit("connected",target=self.ms,vol=vol,reported=self.reported)
+        emit("connected",target=self.ms,vol=vol,reported=self.reported,woke_at=self.woke_at)
     async def heartbeat(self):
         misses=0
         while not self.stop:
@@ -205,8 +227,13 @@ class Live:
                 await asyncio.sleep(when-now)
                 now=time.monotonic()
             self.maxlate=max(self.maxlate,now-when)
-            if now-when>.080:
-                raise TimeoutError("scheduler-late")
+            # A scheduling hiccup need not destroy an established route.
+            # Keep both sequence and presentation clock continuous. Reserve
+            # at least 125 ms in the receiver; never burst indefinitely.
+            spare=first+i*interval+self.ms/1000-when
+            bound=max(.010,min(.180,spare-.125))
+            if now-when>bound:raise TimeoutError("scheduler-late")
+            if now-when>.080:self.recovered+=1
             if now-when>interval:self.blips+=1
             pos=i*N
             ts=(self.rtp0+pos)&0xffffffff
@@ -217,6 +244,7 @@ class Live:
                 self.ctrl.socket.sendto(sync,(self.ip,self.ctx.control_port))
             data=read(pos,when)
             if data is None:break
+            if time.monotonic()-when>bound:raise TimeoutError("scheduler-late")
             if len(data)!=len(ZERO):raise ValueError("frame size")
             hdr=struct.pack("!BBHII",0x80,0x60 if i else 0xe0,self.ctx.rtpseq,ts,self.rtsp.session_id)
             seq,p=await self.proto.send_audio_packet(self,hdr,SILENCE if data==ZERO else lossless(data))
@@ -227,6 +255,24 @@ class Live:
             self.count=i
         self.stats=dict(packets=i,clock=self.clock.count,retransmit=self.ctrl.retried,requested=self.ctrl.requested,late=self.blips,maxlate=round(1000*self.maxlate,2))
         if self.debug:emit("sent",**self.stats)
+    async def released_state(self,restore):
+        # Give the receiver a moment to drop the old stream. Never send a
+        # standby command to a busy, paused, changed or unverified device.
+        for pause in (.65,.55,.65):
+            await asyncio.sleep(pause)
+            after=await asyncio.to_thread(state,self.ip)
+            if not restore or self.woke_at is None or after[:2]!=("wifi",self.woke_at):return after
+            if after[2]=="playing":continue
+            if after[2] not in ("stopped","idle"):return after
+            await asyncio.sleep(.55)
+            name=await asyncio.to_thread(kef,self.ip,"settings:/deviceName")
+            if not isinstance(name,dict) or name.get(name.get("type"))!=NAME:return after
+            latest=await asyncio.to_thread(state,self.ip)
+            if latest!=after:return latest
+            await asyncio.to_thread(kef,self.ip,SOURCE,True)
+            await asyncio.sleep(2.7)
+            return await asyncio.to_thread(state,self.ip)
+        return after
     async def close(self,restore=False):
         self.stop=True
         if self.beat:
@@ -238,13 +284,5 @@ class Live:
         for t in self.sockets:t.close()
         if self.conn:self.conn.close()
         if self.owned and (restore or self.debug):
-            await asyncio.sleep(.65)
-            after=await asyncio.to_thread(state,self.ip)
-            if self.debug:emit("released",status=after)
-            if restore and self.before[0]=='standby' and after[0]=='wifi' and after[1]==self.before[1] and after[2] in ("stopped","idle"):
-                await asyncio.sleep(.55)
-                if await asyncio.to_thread(state,self.ip)==after:
-                    await asyncio.to_thread(kef,self.ip,SOURCE,True)
-                    await asyncio.sleep(2.7)
-                    after=await asyncio.to_thread(state,self.ip)
+            after=await self.released_state(restore)
             emit("after",status=after)

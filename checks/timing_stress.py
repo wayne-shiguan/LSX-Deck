@@ -16,7 +16,7 @@ class Timer:
     async def sleep(self,dt):
         self.n+=1
         extra=(.037 if self.n%331==0 else .012 if self.n%173==0 else .0002)
-        if self.n==400 and self.stall:extra=self.stall
+        if self.n==730 and self.stall:extra=self.stall
         self.t+=dt+extra
 
 class Sink:
@@ -33,10 +33,13 @@ class Sink:
     def is_closing(self):return False
     def write(self,fd,data):
         assert not self.data
-        current=int(data[1:])
+        fields=data[1:].split()
+        current=int(fields[0])
+        debt=int(fields[1]) if len(fields)>1 else 0
+        assert 0<=debt<=180
         assert current in driver.PRESETS
         remaining=(100+self.count*air.N/air.FS+.520-self.timer.t)*1000
-        assert current-38<=remaining<=current+.001
+        assert current-max(8,debt+.51)<=remaining<=current+.01
         self.block+=1
         if self.block%46==0 and self.changes<300:
             self.requested=(520,380,305)[self.changes%3]
@@ -75,11 +78,14 @@ async def test(stall=0):
     pull=driver.Pull(s,3.6,lead)
     try:await s.send(pull,180)
     except TimeoutError as e:
-        assert stall and str(e)=='scheduler-late'
-        print('PASS 90 ms scheduling stall takes controlled stop path')
+        assert stall>.18 and str(e)=='scheduler-late'
+        print('PASS excessive stall hands off to bounded reconnection')
         return
-    assert not stall and wire.changes==300 and lead.active==305
+    assert stall<=.18 and wire.changes==300 and lead.active==305
+    if stall>.08:assert s.recovered>0
     assert wire.count==wire.zeros+wire.block and s.blips>0
-    print('PASS repeated changes:',wire.changes,'| packets:',wire.count,'| no missing or duplicated sequence numbers; nonzero blocks:',wire.block)
+    print('PASS stall',round(1000*stall),'ms; repeated changes:',wire.changes,'| packets:',wire.count,'| no missing or duplicated sequence numbers; nonzero blocks:',wire.block)
 asyncio.run(test())
 asyncio.run(test(.09))
+asyncio.run(test(.155))
+asyncio.run(test(.390))

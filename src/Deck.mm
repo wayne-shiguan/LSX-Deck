@@ -94,13 +94,7 @@ struct PanelMain {
     AllSoundsSwitch *all;
     DeviceButton *power,*earlier,*later,*monitorButton,*skinButton;
     NSTextField *paging,*hint,*playerState;
-    TapeKey *tape[Transport::keyCount],*menuTape[Transport::keyCount];
-    NSButton *barTape[Transport::keyCount],*menuPlayerTitle;
-    NSTextField *menuPlayerState;
-    DeviceButton *menuAllow;
-    NSStatusItem *keyItem;
-    NSView *barHost;
-    BOOL keysInBar;
+    TapeKey *tape[Transport::keyCount];
 #ifdef MIXER_PROOF
     NSInteger capturedKey;
 #endif
@@ -122,7 +116,8 @@ struct PanelMain {
     NSString *tapeMessage;
     double tapeMessageUntil;
     NSMutableArray<Strip*> *strips;
-    NSInteger page,delay;
+    NSInteger page,delay,offset;
+    NSUInteger tuningChange;
     Strip *systemStrip;
     NSString *notice,*oldOutput,*fallback;
     BOOL full,quitting,menuOpen,returnAll;
@@ -143,7 +138,6 @@ struct PanelMain {
 -(void)drawState;
 -(void)nowPlaying;
 -(void)displayPlayer:(const Transport::Snapshot&)snapshot;
--(void)refreshBarKeys;
 -(void)sync:(BOOL)force;
 -(void)updateSpeaker;
 @end
@@ -176,6 +170,7 @@ struct PanelMain {
     power=[self button:SwitchKind::power rect:R(396,13,54,35) label:@"总开关" action:@selector(master:) tag:0];
     bars=[[BridgeView alloc] initWithFrame:R(15,59,436,63)];
     bars.toolTip=@"左边是实际发送的左右声道峰值。右边按缓冲与设备延时估算同一信号的播出时间，不使用麦克风。";
+    bars->tuner.target=self;bars->tuner.action=@selector(tune:);
     [body addSubview:bars];
     // Routing and paging sit above the three strips. The right-hand fader is
     // reserved for hardware volume, well away from the per-channel controls.
@@ -198,7 +193,7 @@ struct PanelMain {
         p.spare=[self button:SwitchKind::spare rect:R(x+5,179,98,175) label:@"加通道" action:@selector(addChannel:) tag:i];
     }
     auto &master=out[1];
-    master.lcd=[[Display alloc] initWithFrame:R(352,152,90,38)];master.lcd->amber=YES;[body addSubview:master.lcd];
+    master.lcd=[[Display alloc] initWithFrame:R(352,152,90,38)];[body addSubview:master.lcd];
     master.fader=[self level:R(359,192,81,164) label:@"音箱音量" tag:1 action:@selector(slide:) rotary:NO hardware:YES];
     // Transport lines up with CH 01–03. Separate rating from plain navigation.
     // The negative action sits directly under Next, the only direction it goes.
@@ -252,9 +247,9 @@ struct PanelMain {
 -(void)loadSettings{
     auto *prefs=NSUserDefaults.standardUserDefaults;
     deckSkin=skinFrom([prefs stringForKey:@"skin-v1"]);
-    keysInBar=![prefs objectForKey:@"show-keys-v1"]||[prefs boolForKey:@"show-keys-v1"];
     NSInteger d=[prefs integerForKey:@"lead-v1"];
     delay=BufferPresets::restore(d);
+    offset=BufferPresets::fine(delay,[prefs integerForKey:@"lead-trim-v1"]);
     if(d!=delay)[prefs setInteger:delay forKey:@"lead-v1"];
     systemStrip=[[Strip alloc]initWithKey:@"*"];systemStrip->name=@"整机";systemStrip->icon=symbol(@"macbook");
     BOOL migrating=![prefs objectForKey:@"system-trim"];
@@ -296,7 +291,7 @@ struct PanelMain {
     menuMore.enabled=can&&n<remote->maximum;
     if(!can||(remote->lastIssue>0&&NSDate.timeIntervalSinceReferenceDate-remote->lastIssue<.12))f.fader->dragging=NO;
     menuValue.stringValue=[NSString stringWithFormat:@"音箱  %@%@",pct(n),remote->muted&&remote->good?@" 静音":@""];
-    menuValue.textColor=ink(can?kGold:0x9da39f);
+    menuValue.textColor=ink(can?kIce:0x9da39f);
     menuValue.toolTip=remote->message?:([remote->input isEqual:@"standby"]?@"音箱待机，打开通道可唤醒":@"在这里滚动，或用旁边的按钮调节 KEF 本机音量");
 }
 -(BOOL)on{
@@ -306,7 +301,7 @@ struct PanelMain {
 }
 -(NSString*)summaryLine{
     if(link&&link->closing)return link->error?:@"正在断开…";
-    if(link&&!link->ready)return link->status;
+    if(link&&(!link->ready||link->recovering||link->fault.length))return link->status;
     if(link){
         NSString *label=full?@"全部声音":link->wanted.count>1?[NSString stringWithFormat:@"%lu 路混音",(unsigned long)link->wanted.count]:compactName(niceTitle(link->source));
         return [label stringByAppendingString:@"  →  LSX II"];
@@ -343,11 +338,12 @@ struct PanelMain {
     NSString *line=[self summaryLine];
     [screen line:line info:under tint:notice.length||remote->message.length||(!running&&link)?kGold:kIce];
     if(win.visible){
-        NSString *base=[NSString stringWithFormat:@"缓冲 %ld 毫秒，实际出声还要加上处理时间。",(long)delay];
+        NSString *base=[NSString stringWithFormat:@"基准 %ld ms，微调 %+ld ms，发送缓冲 %ld ms。实际出声还要加上处理时间。",(long)delay,(long)offset,(long)(delay+offset)];
         if(running&&link->stats[@"packets"]){
             uint64_t gaps=0;
             Bank tracks=std::atomic_load(&link->bank);
             if(tracks)for(auto &input:tracks->tracks)gaps+=input->q.holes+input->q.trims+input->q.overruns;
+            base=[base stringByAppendingFormat:@"\n已应用 %d ms · 调度补发 %@ 包 · 重连 %u 次",link->actualMs.load(),link->stats[@"recovered"]?:@0,link->retries.attempts];
             base=[base stringByAppendingFormat:@"\n当前连接已发送 %@ 包 · 重传 %@ · 发送晚点 %@\n当前通道队列异常 %llu 次。只统计发送侧。",link->stats[@"packets"],link->stats[@"retries"]?:@0,link->stats[@"late"]?:@0,gaps];
         }
         if(![out[0].lcd.toolTip isEqual:base])out[0].lcd.toolTip=base;
@@ -375,7 +371,7 @@ struct PanelMain {
     }
     if(menuPane){
         NSString *header=connected?(trackName?:shortLabel):line;
-        NSString *info=connected?[NSString stringWithFormat:@"AirPlay 2   ·   %ld ms",(long)delay]:under;
+        NSString *info=connected?[NSString stringWithFormat:@"AirPlay 2   ·   %ld ms",(long)(delay+offset)]:under;
         if(tapeMessage.length&&NSDate.timeIntervalSinceReferenceDate<tapeMessageUntil)info=tapeMessage;
         [menuScreen line:header info:info tint:connected?kIce:kGold];
         BOOL enabled=[self on];[menuRocker show:enabled?@"总开关 已开":@"总开关 已关" active:enabled];
@@ -424,21 +420,43 @@ struct PanelMain {
 
 -(void)displayLead{
     int pos=BufferPresets::slot(delay);
-    auto &f=out[0];[f.lcd show:(int)delay dimmed:NO];[self syncValue:f.fader n:pos];
+    [bars->tuner calibrate:delay offset:offset];
+    auto &f=out[0];[f.lcd show:(int)(delay+offset) dimmed:NO];[self syncValue:f.fader n:pos];
     NSString *name=pos==0?@"短缓冲":pos==1?@"日常":@"稳定";
     f.fader.accessibilityLabel=[NSString stringWithFormat:@"无线缓冲 %@ %ld 毫秒",name,(long)delay];
     f.fader.toolTip=@"从左到右 · 闪电 305 ms，耳机 380 ms，沙漏 520 ms。点按切换，滚轮一格换一档。";
-    f.lcd.toolTip=[NSString stringWithFormat:@"%@ · 缓冲 %ld 毫秒，实际出声还要加上处理时间",name,(long)delay];
+    f.lcd.toolTip=[NSString stringWithFormat:@"%@ · 发送缓冲 %ld 毫秒，实际出声还要加上处理时间",name,(long)(delay+offset)];
 }
 -(void)setLeadPosition:(NSInteger)n{
     NSInteger next=BufferPresets::at(n);
     [self syncValue:out[0].fader n:std::clamp<NSInteger>(n,0,2)];
     if(delay==next)return;
-    delay=next;[self displayLead];
+    delay=next;offset=0;++tuningChange;[self displayLead];
+    if(link&&!link->closing)link->targetMs=(int)delay;
 #ifndef MIXER_PROOF
     [NSUserDefaults.standardUserDefaults setInteger:delay forKey:@"lead-v1"];
-    if(link&&!link->closing)link->targetMs=(int)delay;
+    [NSUserDefaults.standardUserDefaults setInteger:0 forKey:@"lead-trim-v1"];
     [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"io.github.lsxdeck.LSXDeck.lead" object:[@(delay) stringValue] userInfo:nil deliverImmediately:YES];
+#endif
+}
+-(void)commitTrim{
+#ifndef MIXER_PROOF
+    [NSUserDefaults.standardUserDefaults setInteger:offset forKey:@"lead-trim-v1"];
+#endif
+    if(link&&!link->closing)link->targetMs=BufferPresets::effective(delay,offset);
+}
+-(void)tune:(SyncTuner*)sender{
+    offset=BufferPresets::fine(delay,sender.integerValue);
+    [self displayLead];[self indicators];
+#ifdef MIXER_PROOF
+    [self commitTrim];
+#else
+    // Coalesce a drag into one buffer transition. The monitor stays on the
+    // base preset so it doesn't move the picture together with the sound.
+    NSUInteger ticket=++tuningChange;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,115*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+        if(!self->quitting&&ticket==self->tuningChange)[self commitTrim];
+    });
 #endif
 }
 -(void)slide:(LevelControl*)sender{
@@ -511,7 +529,7 @@ struct PanelMain {
         }
     }else{
         oldOutput=Audio::uid(device);
-        link=[[LSXLink alloc] initWithSource:inputs.firstObject skip:skip.firstObject delay:delay gain:1.f];
+        link=[[LSXLink alloc] initWithSource:inputs.firstObject skip:skip.firstObject delay:BufferPresets::effective(delay,offset) gain:1.f];
         __weak Deck *weak=self;
         link->changed=^{Deck *d=weak;if(d){[d drawState];if(d->link&&d->link->ready)[d->remote refresh];}};
         link->completed=^{Deck *d=weak;if(d)[d disconnected];};
@@ -625,7 +643,8 @@ struct PanelMain {
         if([v isKindOfClass:NSTextField.class])((NSTextField*)v).textColor=ink(kText);
         v.needsDisplay=YES;
     }
-    hint.textColor=ink(0x384242);playerState.textColor=menuPlayerState.textColor=ink(kIce);body.needsDisplay=YES;
+    hint.textColor=ink(0x384242);playerState.textColor=ink(kIce);body.needsDisplay=YES;
+    for(NSView *v in bars.subviews)v.needsDisplay=YES;
     menuPane.needsDisplay=YES;
     for(NSView *v in menuPane.subviews)v.needsDisplay=YES;
     if(remote&&item){[self updateSpeaker];[self indicators];}
@@ -663,36 +682,20 @@ struct PanelMain {
     }];
 }
 -(void)buildPane{
-    menuPane=[[RackHeader alloc]initWithFrame:R(0,0,262,169)];
+    menuPane=[[RackHeader alloc]initWithFrame:R(0,0,262,100)];
     menuPane.appearance=[NSAppearance appearanceNamed:NSAppearanceNameAqua];
     menuScreen=[[DeckScreen alloc]initWithFrame:R(10,9,186,38)];[menuPane addSubview:menuScreen];
     menuRocker=[[DeviceButton alloc] initWithFrame:R(201,8,54,40)];
     menuRocker.bordered=NO;menuRocker.buttonType=NSButtonTypeMomentaryPushIn;menuRocker->kind=SwitchKind::power;
     menuRocker.target=self;menuRocker.action=@selector(master:);[menuPane addSubview:menuRocker];
-    const NSRect positions[]={R(7,53,82,34),R(90,53,82,34),R(173,53,82,34),R(7,88,82,34),R(173,88,82,34)};
-    for(int i=0;i<Transport::keyCount;i++){
-        auto *key=[[TapeKey alloc]initWithFrame:positions[i]];
-        key.bordered=NO;key.buttonType=NSButtonTypeMomentaryPushIn;key.tag=i;
-        key.target=self;key.action=@selector(transport:);
-        menuTape[i]=key;[menuPane addSubview:key];
-    }
-    menuPlayerTitle=[[SourceTitle alloc] initWithFrame:R(92,89,78,15)];
-    menuPlayerTitle.bordered=NO;menuPlayerTitle.target=self;menuPlayerTitle.action=@selector(choosePlayer:);
-    [menuPane addSubview:menuPlayerTitle];
-    menuPlayerState=caption(menuPane,@"等待音源",R(92,104,78,15),9.5);
-    menuPlayerState.textColor=ink(kIce);
-    menuAllow=[[DeviceButton alloc] initWithFrame:R(93,104,76,16)];
-    menuAllow.bordered=NO;menuAllow.buttonType=NSButtonTypeMomentaryPushIn;menuAllow->kind=SwitchKind::key;
-    menuAllow.target=self;menuAllow.action=@selector(authorizePlayer:);menuAllow.accessibilityLabel=@"允许控制";
-    [menuAllow show:@"允许控制" active:NO];[menuPane addSubview:menuAllow];
-    menuValue=[[MenuReadout alloc] initWithFrame:R(13,136,134,22)];
+    menuValue=[[MenuReadout alloc] initWithFrame:R(13,67,134,22)];
     menuValue.bordered=NO;menuValue.selectable=NO;menuValue.editable=NO;menuValue.drawsBackground=NO;
     menuValue.stringValue=@"音箱   —";menuValue.font=[NSFont monospacedDigitSystemFontOfSize:14 weight:NSFontWeightBold];
     [menuPane addSubview:menuValue];__weak Deck *weak=self;
     menuValue->increment=^(int delta){Deck *d=weak;if(d&&[d->remote enabled])[d->remote setTarget:[d->remote displayLevel]+delta];};
     menuValue.alignment=NSTextAlignmentCenter;
     for(int j=0;j<2;j++){
-        auto *b=[[DeviceButton alloc]initWithFrame:R(157+49*j,128,48,35)];
+        auto *b=[[DeviceButton alloc]initWithFrame:R(157+49*j,59,48,35)];
         b.tag=j?2:-2;b.bordered=NO;b.buttonType=NSButtonTypeMomentaryPushIn;b->kind=SwitchKind::key;
         [b show:j?@"＋":@"−" active:NO];b.target=self;b.action=@selector(bump:);
         b.accessibilityLabel=j?@"音箱音量加 1%":@"音箱音量减 1%";
@@ -709,8 +712,6 @@ struct PanelMain {
     if(notice.length)[self add:m title:notice icon:nil action:nil value:nil];
     [m addItem:NSMenuItem.separatorItem];
     [self add:m title:@"打开调音台" icon:@"slider.horizontal.3" action:@selector(show:) value:nil];
-    auto *pinned=[self add:m title:@"在菜单栏直接显示五键" icon:@"menubar.rectangle" action:@selector(toggleBarKeys:) value:nil];
-    pinned.state=keysInBar?NSControlStateValueOn:NSControlStateValueOff;
     [self add:m title:@"打开同步监看" icon:@"rectangle.on.rectangle" action:@selector(monitor:) value:nil];
     auto *appearance=[self add:m title:@"皮肤" icon:@"paintpalette" action:nil value:nil];
     appearance.enabled=YES;appearance.submenu=[self skinChoices];
@@ -772,8 +773,16 @@ struct PanelMain {
 
 -(BOOL)stalled:(const Feed&)f{
     if(!f)return NO;
-    auto n=f->calls.load();f->stalls=n==f->observed?f->stalls+1:0;f->observed=n;
-    return f->bad.load()>5||f->stalls>=5;
+    uint64_t frames=f->frames.load();
+    if(frames!=f->progress.frames)return f->progress.stalled(frames,true);
+    BOOL expected=NO;
+    for(NSDictionary *p in Audio::processes()){
+        if(![p[@"on"] boolValue]||[p[@"pid"] intValue]==getpid())continue;
+        if(f->global||Audio::childOf(p[@"main"],f->bundle)||Audio::childOf(p[@"bundle"],f->bundle)){
+            expected=YES;break;
+        }
+    }
+    return f->progress.stalled(frames,expected);
 }
 -(void)watchRoutes{
     auto dev=Audio::defaultOutput();fallback=Audio::name(dev);
@@ -782,9 +791,10 @@ struct PanelMain {
     }
     BOOL resync=NO,changed=NO;
     if(link&&link->ready){
+        [link watchSender];
         Bank bank=std::atomic_load(&link->bank);
-        if(bank)for(auto &f:bank->tracks)if([self stalled:f]){
-            link->error=@"音频来源有变，已恢复原输出";[link stop];break;
+        if(!link->recovering&&bank)for(auto &f:bank->tracks)if([self stalled:f]){
+            [link refreshCapture];break;
         }
         NSString *uid=Audio::uid(dev);
         if(uid.length&&![oldOutput isEqual:uid]){oldOutput=uid;resync=YES;}

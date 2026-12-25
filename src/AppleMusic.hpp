@@ -43,10 +43,10 @@ struct MusicClient {
     bool button(OSType verb)const{
         return (verb=='PlPs'||verb=='Next'||verb=='Prev')&&request('hook',verb)!=nil;
     }
-    bool flag(Desc *track,Action action)const{
+    bool flag(Desc *track,Action action,bool value)const{
         if(!track||track.descriptorType!=typeObjectSpecifier||(action!=Love&&action!=Reject))return false;
         Desc *ref=property(action==Love?'pLov':'pHat',track);
-        return ref&&request(kAECoreSuite,kAESetData,ref,[Desc descriptorWithBoolean:true])!=nil;
+        return ref&&request(kAECoreSuite,kAESetData,ref,[Desc descriptorWithBoolean:value])!=nil;
     }
     int boolean(OSType code,Desc *track)const{
         Desc *v=get(code,track);
@@ -78,7 +78,7 @@ struct MusicClient {
         if(!s.identity.length)return s;
         s.liked=boolean('pLov',track);
         s.negative=boolean('pHat',track);
-        s.heart=s.liked==0;
+        s.heart=s.liked>=0;
         s.reject=s.negative==0;
         return s;
     }
@@ -100,12 +100,13 @@ struct MusicClient {
             for(int n=0;n<3;n++){
                 [NSThread sleepForTimeInterval:n?.16:.10];
                 out=read(current());
-                if(!sameTrack(original,out)||(action==Love?out.liked:out.negative)==1)break;
+                if(!sameTrack(original,out)||(action==Love?out.liked==1-original.liked:out.negative==1))break;
             }
             return out;
         },[&](Action a){
             if(![identity(current()) isEqual:original.identity]||!guard())return false;
-            return flag(song,a);
+            if(a==Love&&boolean('pLov',song)!=original.liked)return false;
+            return flag(song,a,a==Reject||original.liked==0);
         },[&]{
             if(![identity(current()) isEqual:original.identity]||!guard())return false;
             return button('Next');

@@ -51,7 +51,14 @@ struct LiveQueue {
         if(n>inBlock.load(std::memory_order_relaxed))inBlock.store(n,std::memory_order_relaxed);
         rear.store(w+n,std::memory_order_release);
     }
-    bool pull(Pair *dst,int count){
+    // Called only by the consumer, after its previous pipe has exited.
+    void discardBuffered(){
+        auto w=rear.load(std::memory_order_acquire);
+        cursor=w+H;started=false;errorAvg=0;prevGain=0;meter=0;backlog=0;
+        holes=0;overruns=0;trims=0;
+        front.store(w,std::memory_order_release);
+    }
+    bool pull(Pair *dst,int count,int debtMs=0){
         auto w=rear.load(std::memory_order_acquire);
         int block=(int)inBlock.load(std::memory_order_relaxed);
         double ratio=source/dest;
@@ -67,12 +74,15 @@ struct LiveQueue {
             started=false;holes++;prevGain=0;
             std::fill_n(dst,count,Pair{});meter=0;return false;
         }
-        if(ready>target+source*.024){
+        // While the sender is catching up, the extra queued samples belong
+        // to scheduled packets. Do not discard them as clock drift.
+        double debt=source*std::clamp(debtMs,0,180)/1000.;
+        if(ready>target+source*.024+debt){
             cursor=w-target;ready=target;trims++;prevGain=0;errorAvg=0;
         }
         // Gentle clock servo compensates oscillator differences. The displayed queue
         // duration is kept separate from measured loudspeaker delay.
-        errorAvg=errorAvg*.994+(ready-target)*.006;
+        if(debtMs<=0)errorAvg=errorAvg*.994+(ready-target)*.006;
         ratio*=1.+std::clamp(errorAvg/(source*4.),-.00055,.00055);
         backlog.store((unsigned)std::lround(1000*ready/source));
         double newGain=std::clamp<double>(gain.load(std::memory_order_relaxed),0,1);

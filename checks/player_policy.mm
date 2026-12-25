@@ -73,18 +73,24 @@ int main(){@autoreleasepool{
     observe(s,command(@"喜欢歌曲"),true,false);observe(s,command(@"下一个"),true,false);
     assert(s.available(Love)&&!s.available(Reject));
     observe(s,command(@"减少推荐"),true,false);assert(s.available(Reject));
-    observe(s,command(@"取消喜欢"),true,false);assert(!s.available(Love)&&!s.available(Reject)&&s.liked==1);
-    observe(s,command(@"喜欢歌曲"),true,true);assert(s.liked==1&&!s.available(Love));
+    observe(s,command(@"取消喜欢"),true,false);assert(s.available(Love)&&!s.available(Reject)&&s.liked==1);
+    observe(s,command(@"已喜欢"),true,false);assert(s.liked==1&&!s.available(Love));
+    observe(s,command(@"取消喜欢歌曲"),false,false);assert(s.liked==1&&!s.available(Love));
+    observe(s,command(@"喜欢歌曲"),true,true);assert(s.liked==1&&s.available(Love));
     observe(s,command(@"喜欢歌曲"),false,false);assert(!s.available(Love));
     observe(s,command(@"取消不感兴趣"),true,false);assert(!s.available(Reject));
     observe(s,command(@"不感兴趣并跳过"),true,false);s.next=false;assert(s.available(Reject)&&s.combined);
     assert([bundle(Apple) isEqual:@"com.apple.Music"]&&[label(Cloud) isEqual:@"网易云音乐"]);
     assert([label(Apple) isEqual:@"Apple Music"]&&[bundle(Cloud) isEqual:@"com.netease.163music"]);
-    puts("PASS exact command matching / heart lock / no deletion / unsupported feedback disabled");
+    puts("PASS exact command matching / heart toggle / no deletion / unsupported feedback disabled");
     auto a=state('a'),b=state('b'),heart=a,dislike=a,blocked=a,missing=a;
     heart.liked=1;dislike.negative=1;blocked.reject=false;missing.identity=nil;
     scenario(Love,a,a,heart,0,true,true,1,0,favorite);
-    scenario(Love,heart,heart,heart,0,true,true,0,0,@"这首歌已收藏");
+    scenario(Love,heart,heart,a,0,true,true,1,0,unfavorite);
+    scenario(Love,heart,heart,heart,0,true,true,1,0,awaitingHeart);
+    scenario(Love,a,heart,heart,0,true,true,0,0,ratingChanged);
+    scenario(Love,heart,a,a,0,true,true,0,0,ratingChanged);
+    scenario(Love,heart,b,b,0,true,true,0,0,changed);
     scenario(Reject,a,a,dislike,0,true,true,1,1,skipped);
     scenario(Reject,a,heart,dislike,0,true,true,0,0,unsupported);
     scenario(Reject,a,blocked,dislike,0,true,true,0,0,unsupported);
@@ -109,5 +115,5 @@ int main(){@autoreleasepool{
     assert([applyMenuFeedback(a,paused,ok,press) isEqual:noSkip]&&events==0);
     assert([applyMenuFeedback(a,dislike,ok,press) isEqual:skipped]&&events==1);
     puts("PASS 5 native feedback scenarios including combined dislike and skip");
-    puts("PASS 14 write / confirmation / single skip / route change / timeout scenarios");
+    puts("PASS 18 write / confirmation / single skip / route change / timeout scenarios");
 }}
